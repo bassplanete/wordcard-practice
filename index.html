@@ -325,7 +325,7 @@ function loadLogForKey(k){
       if(v && Array.isArray(v.tests) && v.words && typeof v.words==="object") return v;
     }
   }catch(e){}
-  return {tests:[],words:{};
+  return {tests:[],words:{}};
 }
 
 function loadLog(){
@@ -841,7 +841,7 @@ function renderLog(){
   if(logAsk && auth.role !== "parent") panel.append(el("div",{className:"notice bad"},"정말 지울까요? 시험 기록과 오답노트가 모두 사라지고 되돌릴 수 없습니다.",
     el("div",{className:"row"},
       btn("모두 지우기",()=>{
-        log={tests:[],words:{}; saveLog(); logAsk=false; reportText=null;
+        log={tests:[],words:{}}; saveLog(); logAsk=false; reportText=null;
         if(opt.source==="notes"){ opt.source="book"; saveOptions(); }
         deck=activeDeck(); resetStudy(); render();
       }),

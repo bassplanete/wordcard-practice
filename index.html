@@ -636,13 +636,13 @@ function renderTeacherPanel(){
 
     const table = el("table",{},
       el("thead",{},el("tr",{},
-        el("th",{textContent:"학생"},
-        el("th",{textContent:"학생 코드"},
-        el("th",{textContent:"학부모 코드"},
-        el("th",{textContent:"시험 횟수(평균)"},
-        el("th",{textContent:"오답"},
-        el("th",{textContent:"관리"}
-      )))))),
+        el("th",{textContent:"학생"}),
+        el("th",{textContent:"학생 코드"}),
+        el("th",{textContent:"학부모 코드"}),
+        el("th",{textContent:"시험 횟수(평균)"}),
+        el("th",{textContent:"오답"}),
+        el("th",{textContent:"관리"})
+      )),
       tbody
     );
 
@@ -703,9 +703,9 @@ function openStudentDetailModal(st, stLog){
       el("h4",{style:"margin:14px 0 6px",textContent:"최근 시험 내역"}),
       tests.length ? list : el("p",{className:"help",textContent:"아직 응시한 시험이 없습니다."}),
       notes.length ? el("div",{style:"margin-top:12px"},
-        el("h4",{style:"margin:0 0 4px",textContent:"남은 오답 단어"},
+        el("h4",{style:"margin:0 0 4px",textContent:"남은 오답 단어"}),
         el("p",{className:"help",textContent:notes.map(n=>n.w).join(", ")})
-      )) : null,
+      ) : null,
       el("div",{className:"row",style:"margin-top:18px"},
         btn("닫기",()=>slot.replaceChildren(),"primary")
       )

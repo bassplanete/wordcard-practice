@@ -119,6 +119,44 @@ th{background:var(--bg);font-weight:700;color:var(--muted)}
 .modal{background:var(--surface);border-radius:14px;max-width:500px;width:100%;max-height:90vh;overflow-y:auto;padding:22px;border:1px solid var(--line);box-shadow:0 12px 30px rgba(0,0,0,.2)}
 .modal h3{margin:0 0 10px;font-size:1.2rem}
 .security-note{font-size:.82rem;color:var(--muted);background:var(--bg);padding:8px 10px;border-radius:8px;margin-top:12px;border-left:3px solid var(--accent)}
+
+/* 리콜 플래시카드 커버 */
+.card.recall{min-height:300px;justify-content:flex-start}
+.card.recall .face{padding:18px 20px 6px;font-size:2.1rem;flex:0 0 auto}
+.card.recall .cover{margin:8px 14px 16px;flex:1;display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;padding:26px 16px;border:2px dashed var(--accent);border-radius:12px;background:var(--soft);color:var(--accent);font-size:.98rem;font-weight:700;line-height:1.5}
+.card.recall .cover small{font-weight:400;font-size:.85rem;color:var(--muted)}
+.card.recall .meaning{margin:8px 14px 16px;flex:1;display:flex;align-items:center;justify-content:center;padding:22px 16px;border-radius:12px;background:var(--soft);font-size:1.5rem;font-weight:700;line-height:1.45}
+.spellmask{letter-spacing:.3em;font-weight:700}
+
+/* 프린트 시트 */
+.sheet{background:#fff;color:#000;border:1px solid var(--line);border-radius:14px;padding:22px;margin-top:14px}
+.sheet h2{margin:0 0 4px;font-size:1.15rem;color:#000}
+.sheet .sheet-meta{font-size:.9rem;color:#333;margin:0 0 14px}
+.sheet table{width:100%;border-collapse:collapse;font-size:.95rem;color:#000}
+.sheet th,.sheet td{border:1px solid #444;padding:7px 9px;text-align:left;vertical-align:top}
+.sheet th{background:#f1f1f1;font-weight:700}
+.sheet td.num,.sheet th.num{width:2.8em;text-align:right;color:#333}
+.sheet ol{margin:0;padding-left:1.6em}
+.sheet ol li{margin:0 0 16px;break-inside:avoid;page-break-inside:avoid}
+.sheet .blank{display:block;margin-top:7px;border-bottom:1px solid #000;height:1.4em}
+.sheet .ukline{font-size:.85rem;color:#333}
+.sheet .answer-key{margin-top:28px}
+.sheet .write-lines{display:grid;gap:6px}
+.sheet .write-lines i{display:block;border-bottom:1px dotted #666;height:20px}
+.sheet .exam-head{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.92rem;margin:6px 0 16px;color:#000}
+@media print{
+  @page{size:A4;margin:14mm}
+  html,body{background:#fff !important}
+  body{color:#000 !important;font-size:11pt;line-height:1.5;overflow-wrap:break-word}
+  .wrap{max-width:none;padding:0}
+  header,.role-bar,#nav,#modalSlot,.no-print,.help,.row{display:none !important}
+  main>*:not(#printSheet){display:none !important}
+  #printSheet{display:block !important;border:0;border-radius:0;padding:0;margin:0;background:#fff !important;color:#000 !important}
+  #printSheet *{color:#000 !important;background:transparent !important;border-color:#000 !important}
+  #printSheet th{background:#eee !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printSheet .answer-key{page-break-before:always;break-before:page}
+  #printSheet h2{font-size:15pt}
+}
 </style>
 </head>
 <body>
@@ -381,8 +419,7 @@ function speakRow(w){
   return el("div",{},el("div",{className:"row"},btn("발음 듣기",()=>speak(w))),p);
 }
 function faceEl(c){
-  const f=el("span",{className:"face"},flash.back?c.meaning:c.word);
-  if(!flash.back && uk(c.word)) f.append(el("small",{className:"uk",textContent:`영국식: ${uk(c.word)}`}));
+  const f=el("span",{className:"face"},flash.revealed?c.meaning:c.word);
   return f;
 }
 const pct=x=>Math.round(x.right/x.n*100);
@@ -401,10 +438,11 @@ let tab = auth.role === "parent" ? "log" : "deck";
 let draft = toText(custom);
 let previous = null;
 let message = null;
-let flash, quiz;
+let flash, quiz, spellPlay;
 function resetStudy(){
-  flash = {order:deck.slice(), i:0, back:false, shuffled:false};
+  flash = newFlashState(false);
   quiz = {mc:null, spell:null};
+  spellPlay = null;
 }
 resetStudy();
 
@@ -427,6 +465,8 @@ function renderNav(){
     ["flash", "카드"],
     ["mc", "객관식"],
     ["spell", "주관식"],
+    ["spellstudy", "스펠 학습"],
+    ["print", "🖨️ 프린트"],
     ["log", auth.role === "parent" ? "자녀 기록" : "기록"]
   ];
 
@@ -438,7 +478,7 @@ function renderNav(){
     const b = el("button",{type:"button",textContent:label,"data-tab":k});
     if(k===tab) b.setAttribute("aria-current","page");
     b.onclick = ()=>{
-      if(auth.role === "parent" && (k==="flash"||k==="mc"||k==="spell")){
+      if(auth.role === "parent" && (k==="flash"||k==="mc"||k==="spell"||k==="spellstudy")){
         alert("학부모 모드는 자녀의 학습 현황을 확인하는 읽기 전용 모드입니다. 시험은 학생 코드로 접속해 응시할 수 있습니다.");
         return;
       }
@@ -492,6 +532,8 @@ function render(){
   main.replaceChildren();
   if(tab==="deck") renderDeck();
   else if(tab==="flash") renderFlash();
+  else if(tab==="spellstudy") renderSpellStudy();
+  else if(tab==="print") renderPrint();
   else if(tab==="log") renderLog();
   else if(tab==="teacher") renderTeacherPanel();
   else renderQuiz(tab);
@@ -733,7 +775,9 @@ function renderBook(){
     el("div",{className:"row"},
       btn("플래시카드로 보기",()=>{tab="flash";render();},"primary"),
       btn("객관식",()=>{tab="mc";render();}),
-      btn("주관식",()=>{tab="spell";render();})),
+      btn("주관식",()=>{tab="spell";render();}),
+      btn("스펠 학습",()=>{tab="spellstudy";render();}),
+      btn("🖨️ 프린트",()=>{tab="print";render();})),
     el("p",{className:"help",textContent:"미국식과 영국식 철자가 다른 단어에는 영국식 철자도 함께 보여 줍니다. 주관식에서는 둘 다 정답입니다. 영국에서도 -ize와 -ise를 둘 다 쓰는 경우가 있습니다."}),
     el("details",{},el("summary",{textContent:"고른 단어 목록 보기"}),list)));
 }
@@ -784,7 +828,9 @@ function studyButtons(){
   return el("div",{className:"row"},
     btn("플래시카드로 보기",()=>{tab="flash";render();},"primary"),
     btn("객관식",()=>{tab="mc";render();}),
-    btn("주관식",()=>{tab="spell";render();}));
+    btn("주관식",()=>{tab="spell";render();}),
+    btn("스펠 학습",()=>{tab="spellstudy";render();}),
+    btn("🖨️ 프린트",()=>{tab="print";render();}));
 }
 function renderNotes(){
   const live=notebook().length;
@@ -795,13 +841,14 @@ function renderNotes(){
   if(deck.length) panel.append(studyButtons());
   main.append(panel);
 }
+const typeLabel = t => t==="mc" ? "객관식" : t==="spellstudy" ? "스펠 학습" : "주관식";
 function stat(label,value){ return el("div",{},el("b",{textContent:value}),el("span",{textContent:label})); }
 function makeReport(){
   const t=log.tests, notes=notebook();
   const avg=t.length?Math.round(t.reduce((a,x)=>a+x.right/x.n,0)/t.length*100):0;
   const who = auth.role==="student" ? `[학생: ${auth.label}] ` : auth.role==="parent" ? `[자녀: ${auth.label}] ` : "";
   const lines=[`${who}단어카드 연습장 기록 (${dateText(Date.now())})`,`푼 시험 ${t.length}회 · 평균 ${avg}점 · 오답노트 ${notes.length}개`,"","최근 시험"];
-  t.slice(-10).reverse().forEach(x=>lines.push(`${dateText(x.t)} ${x.src} ${x.type==="mc"?"객관식":"주관식"} ${x.right}/${x.n} (${pct(x)}점)`));
+  t.slice(-10).reverse().forEach(x=>lines.push(`${dateText(x.t)} ${x.src} ${typeLabel(x.type)} ${x.right}/${x.n} (${pct(x)}점)`));
   if(notes.length) lines.push("","오답노트: "+notes.slice(0,30).map(c=>c.word).join(", ")+(notes.length>30?` 외 ${notes.length-30}개`:""));
   return lines.join("\n");
 }
@@ -820,7 +867,7 @@ function renderLog(){
     panel.append(el("div",{className:"stats"},stat("푼 시험",`${t.length}회`),stat("평균 점수",`${avg}점`),stat("오답노트",`${notes.length}개`)));
     panel.append(el("ul",{className:"misses"},...t.slice(-20).reverse().map(x=>el("li",{},
       el("strong",{textContent:`${x.right}/${x.n}문제 · ${pct(x)}점`}),
-      el("span",{textContent:`${dateText(x.t)} · ${x.src} · ${x.type==="mc"?"객관식":"주관식"}${x.retry?" · 오답 다시":""}`}),
+      el("span",{textContent:`${dateText(x.t)} · ${x.src} · ${typeLabel(x.type)}${x.retry?" · 오답 다시":""}`}),
       x.wrong.length?el("span",{textContent:`틀린 단어: ${x.wrong.join(", ")}`}):null))));
   }
   const row=el("div",{className:"row"});
@@ -849,35 +896,76 @@ function renderLog(){
   main.append(panel);
 }
 
-/* ---------- 플래시카드 ---------- */
+/* ---------- 플래시카드 (리콜 학습) ---------- */
+function newFlashState(shuffled){
+  const order = shuffled ? shuffle(deck) : deck.slice();
+  return {queue:order, p:0, done:0, total:order.length, revealed:false, shuffled:!!shuffled, tick:0, spoken:-1, later:0};
+}
+function flashReveal(){
+  if(!flash.queue.length || flash.revealed) return;
+  flash.revealed = true;
+  render();
+}
+function flashKnow(){
+  if(!flash.queue.length || !flash.revealed) return;
+  flash.queue.splice(flash.p,1);
+  flash.done++;
+  flash.revealed = false;
+  flash.tick++;
+  if(flash.p >= flash.queue.length) flash.p = 0;
+  render();
+}
+function flashLater(){
+  if(!flash.queue.length || !flash.revealed) return;
+  const c = flash.queue.splice(flash.p,1)[0];
+  if(c) flash.queue.push(c);
+  flash.later++;
+  flash.revealed = false;
+  flash.tick++;
+  if(flash.p >= flash.queue.length) flash.p = 0;
+  render();
+}
 function renderFlash(){
   if(!deck.length){
     main.append(el("div",{className:"panel center"},el("p",{textContent:"공부할 단어가 없습니다. 단어장 탭에서 단어를 골라 주세요."}),btn("단어장으로",()=>{tab="deck";render();},"primary")));
     return;
   }
-  const c = flash.order[flash.i], n = flash.order.length;
-  const card = el("button",{type:"button",id:"card",className:"card"+(flash.back?" back":"")},
-    el("span",{className:"side",textContent:flash.back?"뜻 · 누르면 단어":"단어 · 누르면 뜻"}),
-    faceEl(c));
-  card.onclick = flip;
+  if(!flash.queue.length){
+    main.append(el("div",{className:"panel center"},
+      el("h2",{textContent:"🎉 한 바퀴 다 봤습니다"}),
+      el("p",{textContent:`${flash.total}개 단어를 모두 ‘이제 알아요’로 넘겼습니다.${flash.later?` ‘나중에 한번 더’는 ${flash.later}번 나왔습니다.`:''}`}),
+      el("div",{className:"row"},
+        btn("같은 순서로 다시",()=>{flash=newFlashState(false);render();}),
+        btn("순서 섞어서 다시",()=>{flash=newFlashState(true);render();},"primary")),
+      el("div",{className:"row"},btn("단어장으로",()=>{tab="deck";render();}))));
+    return;
+  }
+  const c = flash.queue[flash.p];
+  const fill = el("i");
+  fill.style.width = `${flash.total ? Math.round(flash.done/flash.total*100) : 0}%`;
+  const card = el("button",{type:"button",id:"card",className:"card recall"},
+    el("span",{className:"side",textContent:flash.revealed?(canSpeak?"뜻 · 누르면 발음":"뜻"):"단어"}),
+    el("span",{className:"face"},c.word,uk(c.word)?el("small",{className:"uk",textContent:`영국식: ${uk(c.word)}`}):null),
+    flash.revealed
+      ? el("div",{className:"meaning",id:"cover",textContent:c.meaning})
+      : el("div",{className:"cover",id:"cover"},
+          el("span",{textContent:"커버를 클릭하거나 Space를 눌러 의미를 확인하세요"}),
+          el("small",{textContent:"뜻이 떠오르면 먼저 소리 내어 말해 보세요"})));
+  card.onclick = ()=>{ if(flash.revealed){ if(canSpeak) speak(c.word); } else flashReveal(); };
   main.append(
-    el("div",{className:"count"},el("span",{textContent:`${flash.i+1} / ${n}`}),el("span",{textContent:flash.shuffled?"섞은 순서":"입력한 순서"})),
+    el("div",{className:"count"},el("span",{textContent:`완료 ${flash.done} / 전체 ${flash.total}`}),el("span",{textContent:`남은 단어 ${flash.queue.length}개`})),
+    el("div",{className:"bar"},fill),
     card,
     ...(canSpeak?[speakRow(c.word)]:[]),
     el("div",{className:"row"},
-      btn("← 이전",()=>move(-1),"",{disabled:flash.i===0}),
-      btn("다음 →",()=>move(1),"primary",{disabled:flash.i===n-1})),
+      flash.revealed?btn("✓ 이제 알아요 (Shift+Space)",()=>flashKnow(),"primary"):btn("커버 열기 (Space)",()=>flashReveal(),"primary"),
+      flash.revealed?btn("나중에 한번 더 (Space)",()=>flashLater()):null),
     el("div",{className:"row"},
-      btn("순서 섞기",()=>{ flash={order:shuffle(deck),i:0,back:false,shuffled:true}; render(); }),
-      btn("처음부터 (입력 순서)",()=>{ flash={order:deck.slice(),i:0,back:false,shuffled:false}; render(); })),
-    el("p",{className:"help center",textContent:"키보드: 스페이스 뒤집기, ← → 이동"})
+      btn("순서 섞기",()=>{flash=newFlashState(true);render();}),
+      btn("처음부터 (입력 순서)",()=>{flash=newFlashState(false);render();})),
+    el("p",{className:"help center",textContent:"키보드: Space 커버 열기 · 뜻을 본 뒤 Space는 ‘나중에 한번 더’, Shift+Space는 ‘이제 알아요’"})
   );
-}
-function flip(){ flash.back=!flash.back; render(); document.getElementById("card").focus(); }
-function move(step){
-  const i = flash.i+step;
-  if(i<0 || i>=flash.order.length) return;
-  flash.i=i; flash.back=false; render();
+  if(canSpeak && audioReady && flash.spoken!==flash.tick){ flash.spoken=flash.tick; setTimeout(()=>speak(c.word),80); }
 }
 
 /* ---------- 시험 (객관식/주관식) ---------- */
@@ -1032,12 +1120,264 @@ function renderResult(type,q){
   main.append(panel);
 }
 
+/* ---------- 스펠 학습 ---------- */
+function spellMatches(card, given){
+  const g = nspell(given||"");
+  if(!g) return false;
+  if(g === nspell(card.word)) return true;
+  const u = ukForm(card.word);
+  return !!(u && g === nspell(u));
+}
+function spellMask(word){
+  return word.split("").map((ch,i)=> i===0 ? ch : (/[A-Za-z]/.test(ch) ? "_" : ch)).join(" ");
+}
+function hintToggle(){
+  const box = el("input",{type:"checkbox",id:"hintToggle",checked:opt.hint});
+  box.onchange = ()=>{ opt.hint = box.checked; saveOptions(); render(); };
+  return el("label",{className:"check",style:"justify-content:flex-start"},box,"힌트 보기 (첫 글자·글자 수)");
+}
+function newSpellPlay(shuffled){
+  const items = shuffled ? shuffle(deck) : deck.slice();
+  spellPlay = {items, i:0, state:"ask", typed:"", typed2:"", right:0, wrongs:[], note:"", tick:0, spoken:-1, recorded:false};
+}
+function spellNext(){
+  const sp = spellPlay;
+  sp.i++; sp.state="ask"; sp.typed=""; sp.typed2=""; sp.note=""; sp.tick++;
+  render();
+  window.scrollTo(0,0);
+}
+function spellSubmit(given){
+  const sp = spellPlay;
+  if(!sp || sp.i>=sp.items.length) return;
+  if(sp.state!=="ask" && sp.state!=="wrong") return;
+  const c = sp.items[sp.i];
+  const ok = spellMatches(c, given);
+  if(sp.state==="ask"){
+    noteAnswer(c, ok); saveLog();
+    if(ok){ sp.right++; sp.state="done"; }
+    else { sp.wrongs.push(c); sp.state="wrong"; sp.note=""; }
+  }else{
+    if(ok){ sp.state="fixed"; sp.note=""; }
+    else { sp.note="정답과 똑같이 입력해 주세요. 대소문자·하이픈·공백 차이는 괜찮습니다."; }
+  }
+  render();
+}
+function renderSpellStudy(){
+  if(!deck.length){
+    main.append(el("div",{className:"panel center"},el("p",{textContent:"공부할 단어가 없습니다. 단어장 탭에서 단어를 골라 주세요."}),btn("단어장으로",()=>{tab="deck";render();},"primary")));
+    return;
+  }
+  const sp = spellPlay;
+  if(!sp){
+    main.append(el("div",{className:"panel"},
+      el("h2",{textContent:"스펠 학습"}),
+      el("p",{textContent:"한글 뜻과 발음을 보고 들으며 영어 철자를 직접 써 봅니다. 틀리면 정답을 본 뒤 한 번 더 정확히 따라 써야 다음 단어로 넘어갑니다."}),
+      el("div",{className:"notice",textContent:`지금 단어장 ${deck.length}개 단어로 시작합니다. 영국식 철자와 대소문자·하이픈·공백 차이는 정답으로 봅니다.`}),
+      hintToggle(),
+      el("div",{className:"row"},
+        btn("섞어서 시작",()=>{newSpellPlay(true);render();},"primary"),
+        btn("입력 순서대로 시작",()=>{newSpellPlay(false);render();}))));
+    return;
+  }
+  if(sp.i>=sp.items.length){
+    if(!sp.recorded){
+      sp.recorded = true;
+      log.tests.push({t:Date.now(),src:deckLabel(),type:"spellstudy",n:sp.items.length,right:sp.right,wrong:sp.wrongs.map(c=>c.word),retry:false});
+      if(log.tests.length>200) log.tests=log.tests.slice(-200);
+      saveLog();
+    }
+    const uniq=[], seen=new Set();
+    sp.wrongs.forEach(c=>{ const k=norm(c.word); if(!seen.has(k)){ seen.add(k); uniq.push(c); } });
+    const panel = el("div",{className:"panel"},
+      el("h2",{className:"center",textContent:"스펠 학습 결과"}),
+      el("div",{className:"score",textContent:`${sp.right} / ${sp.items.length}`}),
+      el("p",{className:"center",textContent:`${sp.items.length}개 중 ${sp.right}개를 한 번에 맞혔습니다.${uniq.length?" 틀린 단어는 오답노트에 쌓였습니다.":" 모두 한 번에 맞혔습니다!"}`}));
+    if(uniq.length) panel.append(el("ul",{className:"misses"},...uniq.map(c=>el("li",{},
+      el("strong",{textContent:withUk(c.word)}),el("span",{textContent:c.meaning})))));
+    panel.append(el("div",{className:"row"},
+      uniq.length?btn("틀린 단어만 다시",()=>{ newSpellPlay(false); spellPlay.items=uniq; spellPlay.tick++; render(); },"primary"):null,
+      btn("전체 다시",()=>{ newSpellPlay(true); render(); }),
+      btn("단어장으로",()=>{ tab="deck"; render(); })));
+    main.append(panel);
+    return;
+  }
+
+  const c = sp.items[sp.i], total = sp.items.length;
+  const fill = el("i"); fill.style.width = `${Math.round(sp.i/total*100)}%`;
+  main.append(
+    el("div",{className:"count"},el("span",{textContent:`${sp.i+1} / ${total} 단어`}),el("span",{textContent:`한 번에 맞힌 단어 ${sp.right}개`})),
+    el("div",{className:"bar"},fill),
+    el("div",{className:"prompt"},el("small",{textContent:"이 뜻의 영어 철자를 쓰세요"}),c.meaning));
+  if(canSpeak) main.append(speakRow(c.word));
+  if(opt.hint){
+    const letters = c.word.replace(/[^A-Za-z]/g,"").length;
+    main.append(el("p",{className:"help center",id:"tip"},"힌트: ",el("span",{className:"spellmask",textContent:spellMask(c.word)}),` · ${letters}글자${uk(c.word)?" (미국식 기준)":""}`));
+  }
+  main.append(hintToggle());
+
+  if(sp.state==="ask" || sp.state==="wrong"){
+    if(sp.state==="wrong"){
+      main.append(el("div",{className:"notice bad"},
+        el("span",{textContent:`틀렸습니다. 정답은 “${c.word}”${uk(c.word)?` (영국식 ${uk(c.word)})`:''} 입니다.`}),
+        el("span",{style:"display:block;margin-top:6px;font-weight:700",textContent:"정답을 보고 한 번 더 정확히 따라 입력해 보세요."})));
+      if(sp.note) main.append(el("div",{className:"notice",textContent:sp.note}));
+    }
+    const second = sp.state==="wrong";
+    const input = el("input",{id:second?"answer2":"answer",type:"text",value:second?sp.typed2:sp.typed,autocomplete:"off",spellcheck:false,placeholder:second?"정답 철자를 그대로 입력":"영어로 입력"});
+    input.lang="en"; input.setAttribute("autocapitalize","off"); input.setAttribute("autocorrect","off"); input.setAttribute("aria-label","영어 단어 입력");
+    input.oninput = ()=>{ if(second) sp.typed2=input.value; else sp.typed=input.value; };
+    const form = el("form",{},
+      input,
+      el("div",{className:"row"},
+        second?null:btn("모르겠어요",()=>spellSubmit("")),
+        el("button",{type:"submit",className:"primary",textContent:second?"따라 쓰기 확인":"정답 확인"})));
+    form.onsubmit = e=>{ e.preventDefault(); const v=input.value.trim(); if(!v){ input.focus(); return; } spellSubmit(v); };
+    main.append(form);
+    setTimeout(()=>{ const a=document.getElementById(second?"answer2":"answer"); if(a) a.focus(); },30);
+  }else{
+    const text = sp.state==="fixed" ? `정확히 따라 썼습니다. 다음 단어로 넘어갑니다.` : `정답입니다. ${c.word}`;
+    const box = el("div",{className:"notice good",textContent:text});
+    box.setAttribute("role","status");
+    main.append(box, el("div",{className:"row"},
+      btn(sp.i===total-1?"결과 보기":"다음 단어 →",()=>spellNext(),"primary",{id:"next"})));
+  }
+  if(canSpeak && audioReady && sp.spoken!==sp.tick){ sp.spoken=sp.tick; setTimeout(()=>speak(c.word),80); }
+}
+
+/* ---------- 프린트 / PDF ---------- */
+const printCfg = {format:"list", examType:"meaning", withKey:true, count:20, shuffled:false};
+function printItems(){
+  const list = printCfg.shuffled ? shuffle(deck) : deck.slice();
+  return printCfg.count>0 ? list.slice(0,printCfg.count) : list;
+}
+function printAskMeaning(i){ return printCfg.examType==="meaning" || (printCfg.examType==="mixed" && i%2===0); }
+function printTitle(){
+  return opt.source==="book" ? `워드마스터 DAY ${opt.from}${opt.to>opt.from?"~"+opt.to:""}` : opt.source==="notes" ? "오답노트" : "직접 입력 단어장";
+}
+function printSheet(){
+  const items = printItems(), title = printTitle(), today = new Date().toLocaleDateString("ko-KR");
+  const sheet = el("section",{id:"printSheet",className:"sheet"});
+  if(!items.length){
+    sheet.append(el("h2",{textContent:"인쇄할 단어가 없습니다"}),el("p",{className:"sheet-meta",textContent:"단어 범위를 바꿔 주세요."}));
+    return sheet;
+  }
+  if(printCfg.format==="list"){
+    sheet.append(
+      el("h2",{textContent:`단어 리스트 · ${title}`}),
+      el("p",{className:"sheet-meta",textContent:`${items.length}개 단어 · ${today}`}),
+      el("table",{},
+        el("thead",{},el("tr",{},el("th",{className:"num",textContent:"번호"}),el("th",{textContent:"영단어"}),el("th",{textContent:"뜻"}))),
+        el("tbody",{},...items.map((c,i)=>el("tr",{},
+          el("td",{className:"num",textContent:String(i+1)}),
+          el("td",{},el("strong",{textContent:c.word}),uk(c.word)?el("div",{className:"ukline",textContent:`영국식 ${uk(c.word)}`}):null),
+          el("td",{textContent:c.meaning}))))));
+  }else if(printCfg.format==="exam"){
+    sheet.append(
+      el("h2",{textContent:`단어 시험지 · ${title}`}),
+      el("div",{className:"exam-head"},
+        el("span",{textContent:"이름: ____________________"}),
+        el("span",{textContent:"날짜: ______________"}),
+        el("span",{textContent:"점수: ________"}),
+        el("span",{textContent:`${items.length}문항`})),
+      el("ol",{},...items.map((c,i)=>{
+        const ask = printAskMeaning(i);
+        return el("li",{className:"sheet-item"},
+          el("strong",{textContent:ask?c.word:c.meaning}),
+          ask&&uk(c.word)?el("span",{className:"ukline",textContent:` (영국식 ${uk(c.word)})`}):null,
+          el("span",{className:"blank"}));
+      })));
+    if(printCfg.withKey){
+      sheet.append(el("section",{className:"answer-key"},
+        el("h2",{textContent:`정답지 · ${title}`}),
+        el("p",{className:"sheet-meta",textContent:`${items.length}문항 · ${today}`}),
+        el("ol",{},...items.map((c,i)=>el("li",{className:"sheet-item"},
+          el("span",{textContent:printAskMeaning(i)?c.meaning:withUk(c.word)})))) ));
+    }
+  }else{
+    sheet.append(
+      el("h2",{textContent:`워크시트 · ${title}`}),
+      el("p",{className:"sheet-meta",textContent:`${items.length}개 단어 · ${today} · 영단어를 세 번 따라 써 보세요`}),
+      el("table",{},
+        el("thead",{},el("tr",{},el("th",{className:"num",textContent:"번호"}),el("th",{textContent:"영단어"}),el("th",{textContent:"뜻"}),el("th",{textContent:"따라 쓰기"}))),
+        el("tbody",{},...items.map((c,i)=>el("tr",{},
+          el("td",{className:"num",textContent:String(i+1)}),
+          el("td",{},el("strong",{textContent:c.word}),uk(c.word)?el("div",{className:"ukline",textContent:`영국식 ${uk(c.word)}`}):null),
+          el("td",{textContent:c.meaning}),
+          el("td",{},el("span",{className:"write-lines"},el("i"),el("i"),el("i"))))))));
+  }
+  return sheet;
+}
+function printDaySelect(id, value, onpick){
+  const sel = el("select",{id},...Array.from({length:DAYS},(_,k)=>el("option",{value:k+1,textContent:`DAY ${k+1}`})));
+  sel.value = value;
+  sel.onchange = ()=>{ onpick(+sel.value); render(); };
+  return sel;
+}
+function renderPrint(){
+  const counts = [10,20,30,50,100].filter(v=>v<deck.length);
+  const sel = el("select",{id:"printCount"},
+    ...counts.map(v=>el("option",{value:v,textContent:`${v}개`})),
+    el("option",{value:0,textContent:`전체 (${deck.length}개)`}));
+  sel.value = String(printCfg.count && printCfg.count<deck.length ? printCfg.count : 0);
+  sel.onchange = ()=>{ printCfg.count = +sel.value; render(); };
+
+  const segButtons = (pairs, current, pick)=>el("div",{className:"seg"},...pairs.map(([v,t])=>{
+    const b = btn(t,()=>{ pick(v); render(); });
+    b.setAttribute("aria-pressed",String(current===v));
+    return b;
+  }));
+  const shuffleBox = el("input",{type:"checkbox",id:"printShuffle",checked:printCfg.shuffled});
+  shuffleBox.onchange = ()=>{ printCfg.shuffled = shuffleBox.checked; render(); };
+  const keyBox = el("input",{type:"checkbox",id:"printKey",checked:printCfg.withKey});
+  keyBox.onchange = ()=>{ printCfg.withKey = keyBox.checked; render(); };
+
+  const panel = el("div",{className:"panel no-print"},
+    el("h2",{textContent:"🖨️ 프린트"}),
+    el("p",{className:"help",textContent:"지금 범위의 단어로 인쇄용 종이를 만듭니다. 아래 미리보기 그대로 인쇄되고, 인쇄 창에서 ‘PDF로 저장’을 고르면 PDF 파일이 됩니다."}),
+    el("label",{textContent:"단어 범위"}),
+    segButtons([["book","워드마스터"],["custom","직접 입력"],["notes","오답노트"]], opt.source, v=>use({source:v})),
+    opt.source==="book" ? el("div",{className:"two",style:"margin-top:8px"},
+      el("div",{},el("label",{htmlFor:"pfrom",textContent:"시작"}),printDaySelect("pfrom",opt.from,v=>use({from:v,to:Math.max(v,opt.to)}))),
+      el("div",{},el("label",{htmlFor:"pto",textContent:"끝"}),printDaySelect("pto",opt.to,v=>use({to:v,from:Math.min(v,opt.from)})))) : null,
+    el("p",{className:"help",textContent:`지금 범위: ${printTitle()} · ${deck.length}개 단어`}),
+    el("label",{style:"margin-top:12px",textContent:"양식"}),
+    segButtons([["list","단어 리스트"],["exam","단어 시험지"],["worksheet","워크시트"]], printCfg.format, v=>{ printCfg.format=v; }),
+    el("div",{className:"two"},
+      el("div",{},el("label",{htmlFor:"printCount",textContent:"문항 수"}),sel),
+      el("div",{},el("label",{textContent:"순서"}),el("label",{className:"check",style:"justify-content:flex-start"},shuffleBox,"순서 섞기"))),
+    printCfg.format==="exam" ? el("div",{},
+      el("label",{textContent:"시험 방식"}),
+      segButtons([["meaning","뜻 쓰기"],["word","영어 쓰기"],["mixed","혼합"]], printCfg.examType, v=>{ printCfg.examType=v; }),
+      el("label",{className:"check",style:"justify-content:flex-start"},keyBox,"정답지 함께 인쇄 (정답지는 새 페이지)")) : null,
+    el("div",{className:"row"},btn("🖨️ 인쇄하기 (PDF 저장)",()=>window.print(),"primary")),
+    el("p",{className:"help",textContent:"인쇄 창에서 용지 A4·여백 기본을 고르세요. 휴대폰에서는 공유 → 인쇄로 PDF를 만들 수 있습니다."}),
+    el("p",{className:"help",textContent:"미리보기"}));
+  main.append(panel, printSheet());
+}
+
+/* ---------- 오디오 잠금 해제 & 키보드 ---------- */
+let audioReady = false;
+function unlockAudio(){
+  if(audioReady) return;
+  audioReady = true;
+  if(!canSpeak) return;
+  try{ const u=new SpeechSynthesisUtterance(" "); u.volume=0; speechSynthesis.speak(u); }catch(e){}
+}
+document.addEventListener("pointerdown",unlockAudio,{once:true,passive:true});
+document.addEventListener("keydown",unlockAudio,{once:true});
+
 document.addEventListener("keydown",e=>{
   if(e.ctrlKey||e.metaKey||e.altKey) return;
   if(tab==="flash"){
-    if(e.key==="ArrowLeft") move(-1);
-    else if(e.key==="ArrowRight") move(1);
-    else if(e.key===" " && !e.target.closest("button")){ e.preventDefault(); flip(); }
+    if(!flash.queue.length) return;
+    if(e.key===" " || e.code==="Space"){
+      e.preventDefault();
+      if(!flash.revealed) flashReveal();
+      else if(e.shiftKey) flashKnow();
+      else flashLater();
+    }else if(e.key==="Enter" && flash.revealed){ e.preventDefault(); flashKnow(); }
+  }else if(tab==="spellstudy" && spellPlay && (spellPlay.state==="done"||spellPlay.state==="fixed") && e.key==="Enter"){
+    e.preventDefault(); spellNext();
   }else if(tab==="mc" && quiz.mc && !quiz.mc.answered && quiz.mc.i<quiz.mc.items.length && /^[1-4]$/.test(e.key)){
     grade("mc",quiz.mc.options[e.key-1]);
   }

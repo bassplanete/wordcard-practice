@@ -154,6 +154,8 @@ th{background:var(--bg);font-weight:700;color:var(--muted)}
   #printSheet{display:block !important;border:0;border-radius:0;padding:0;margin:0;background:#fff !important;color:#000 !important}
   #printSheet *{color:#000 !important;background:transparent !important;border-color:#000 !important}
   #printSheet th{background:#eee !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printSheet tr,#printSheet li{break-inside:avoid;page-break-inside:avoid}
+  #printSheet thead{display:table-header-group}
   #printSheet .answer-key{page-break-before:always;break-before:page}
   #printSheet h2{font-size:15pt}
 }

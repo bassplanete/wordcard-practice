@@ -18,13 +18,14 @@ create table if not exists public.students (
   created_at timestamptz not null default now()
 );
 
--- B-05: code format/non-empty/length constraints + cross-column uniqueness guard
+-- B-05: 사람이 읽기 쉬운 코드 형식(학생: 이름+4자리 숫자 예 '장영성9172', 학부모: 이름+부모+4자리 숫자 예 '장영성부모4821')
+-- 4~40자, 공백 없음, 학생/학부모 코드 서로 다름 + 네 방향 유일성 보장
 alter table public.students drop constraint if exists students_student_code_format;
 alter table public.students add constraint students_student_code_format
-  check (student_code ~ '^STU-[A-Z0-9]{12,64}$');
+  check (char_length(student_code) between 4 and 40 and student_code !~ '\s');
 alter table public.students drop constraint if exists students_parent_code_format;
 alter table public.students add constraint students_parent_code_format
-  check (parent_code ~ '^PAR-[A-Z0-9]{12,64}$');
+  check (char_length(parent_code) between 4 and 40 and parent_code !~ '\s');
 alter table public.students drop constraint if exists students_codes_differ;
 alter table public.students add constraint students_codes_differ
   check (student_code <> parent_code);
@@ -33,12 +34,12 @@ create or replace function public._wc_students_code_guard()
 returns trigger language plpgsql set search_path = public as $$
 begin
   new.name := trim(coalesce(new.name, ''));
-  new.student_code := upper(trim(coalesce(new.student_code, '')));
-  new.parent_code := upper(trim(coalesce(new.parent_code, '')));
+  new.student_code := normalize(upper(trim(coalesce(new.student_code, ''))), NFC);
+  new.parent_code := normalize(upper(trim(coalesce(new.parent_code, ''))), NFC);
   if new.name = '' then raise exception 'NAME_REQUIRED'; end if;
   if length(new.name) > 80 then raise exception 'NAME_TOO_LONG'; end if;
-  if new.student_code !~ '^STU-[A-Z0-9]{12,64}$' then raise exception 'INVALID_STUDENT_CODE_FORMAT'; end if;
-  if new.parent_code !~ '^PAR-[A-Z0-9]{12,64}$' then raise exception 'INVALID_PARENT_CODE_FORMAT'; end if;
+  if char_length(new.student_code) < 4 or char_length(new.student_code) > 40 or new.student_code ~ '\s' then raise exception 'INVALID_STUDENT_CODE_FORMAT'; end if;
+  if char_length(new.parent_code) < 4 or char_length(new.parent_code) > 40 or new.parent_code ~ '\s' then raise exception 'INVALID_PARENT_CODE_FORMAT'; end if;
   if new.student_code = new.parent_code then raise exception 'CODE_DUPLICATE'; end if;
   if exists(
     select 1 from public.students s
@@ -357,19 +358,20 @@ begin
 end $$;
 
 -- B-05: server-side code format/length/uniqueness validation on create/reissue
+-- 코드는 4~40자, 공백 없음(이름+4자리 / 이름+부모+4자리 형식, 원하면 직접 입력)
 create or replace function public.wordcard_teacher_create(p_teacher_code text, p_name text, p_student_code text, p_parent_code text)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare
   nid uuid;
   nm text := trim(coalesce(p_name, ''));
-  sc text := upper(trim(coalesce(p_student_code, '')));
-  pc text := upper(trim(coalesce(p_parent_code, '')));
+  sc text := normalize(upper(trim(coalesce(p_student_code, ''))), NFC);
+  pc text := normalize(upper(trim(coalesce(p_parent_code, ''))), NFC);
 begin
   if not public._wc_teacher_ok(p_teacher_code) then raise exception 'INVALID_TEACHER_CODE'; end if;
   if nm = '' then raise exception 'NAME_REQUIRED'; end if;
   if length(nm) > 80 then raise exception 'NAME_TOO_LONG'; end if;
-  if sc !~ '^STU-[A-Z0-9]{12,64}$' then raise exception 'INVALID_STUDENT_CODE_FORMAT'; end if;
-  if pc !~ '^PAR-[A-Z0-9]{12,64}$' then raise exception 'INVALID_PARENT_CODE_FORMAT'; end if;
+  if char_length(sc) < 4 or char_length(sc) > 40 or sc ~ '\s' then raise exception 'INVALID_STUDENT_CODE_FORMAT'; end if;
+  if char_length(pc) < 4 or char_length(pc) > 40 or pc ~ '\s' then raise exception 'INVALID_PARENT_CODE_FORMAT'; end if;
   if sc = pc then raise exception 'CODE_DUPLICATE'; end if;
   if exists(select 1 from public.students s where s.student_code in (sc, pc) or s.parent_code in (sc, pc)) then
     raise exception 'CODE_DUPLICATE';
@@ -389,12 +391,12 @@ end $$;
 
 create or replace function public.wordcard_teacher_reissue(p_teacher_code text, p_id uuid, p_student_code text, p_parent_code text)
 returns void language plpgsql security definer set search_path = public as $$
-declare sc text := upper(trim(coalesce(p_student_code, ''))); pc text := upper(trim(coalesce(p_parent_code, '')));
+declare sc text := normalize(upper(trim(coalesce(p_student_code, ''))), NFC); pc text := normalize(upper(trim(coalesce(p_parent_code, ''))), NFC);
 begin
   if not public._wc_teacher_ok(p_teacher_code) then raise exception 'INVALID_TEACHER_CODE'; end if;
   if not exists(select 1 from public.students s where s.id = p_id) then raise exception 'STUDENT_NOT_FOUND'; end if;
-  if sc !~ '^STU-[A-Z0-9]{12,64}$' then raise exception 'INVALID_STUDENT_CODE_FORMAT'; end if;
-  if pc !~ '^PAR-[A-Z0-9]{12,64}$' then raise exception 'INVALID_PARENT_CODE_FORMAT'; end if;
+  if char_length(sc) < 4 or char_length(sc) > 40 or sc ~ '\s' then raise exception 'INVALID_STUDENT_CODE_FORMAT'; end if;
+  if char_length(pc) < 4 or char_length(pc) > 40 or pc ~ '\s' then raise exception 'INVALID_PARENT_CODE_FORMAT'; end if;
   if sc = pc then raise exception 'CODE_DUPLICATE'; end if;
   if exists(select 1 from public.students s where s.id <> p_id and (s.student_code in (sc, pc) or s.parent_code in (sc, pc))) then
     raise exception 'CODE_DUPLICATE';

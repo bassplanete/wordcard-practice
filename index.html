@@ -303,17 +303,67 @@ function studentLogKey(studentId){
   return `wordcard-practice:log:student:${studentId}`;
 }
 
-const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-function randomCode(prefix){
+/* 코드 형식: 학생 "{이름}{4자리 숫자}"(예: 장영성9172), 학부모 "{이름}부모{4자리 숫자}"(예: 장영성부모4821).
+   난수는 crypto.getRandomValues로 만든다. */
+const CODE_MIN_LEN = 4, CODE_MAX_LEN = 40, CODE_NAME_MAX = 34; // 이름(34)+"부모"(2)+숫자(4) = 40
+function requireCrypto(){
   if(!window.crypto || typeof crypto.getRandomValues !== "function") throw new Error("이 브라우저에서는 안전한 난수 코드 생성이 지원되지 않습니다.");
-  const bytes = new Uint8Array(12); // 32글자 집합 × 12자리 (2^60가지)
-  crypto.getRandomValues(bytes);
-  let s = "";
-  for(let i=0;i<bytes.length;i++) s += CODE_CHARS[bytes[i] & 31];
-  return prefix + s;
 }
-function newCodePair(){
-  return { studentCode: randomCode("STU-"), parentCode: randomCode("PAR-") };
+function normalizeCode(v){
+  return String(v == null ? "" : v).normalize("NFC").replace(/\s+/g, "").toUpperCase();
+}
+const CODE_NAME_HAS_WORD = /[0-9A-Za-z\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]/;
+function cleanCodeName(name){
+  let base = String(name == null ? "" : name).normalize("NFC")
+    .replace(/\s+/g, "")
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "")
+    .toUpperCase();
+  if(!CODE_NAME_HAS_WORD.test(base)) base = "학생";
+  const chars = Array.from(base);
+  if(chars.length > CODE_NAME_MAX) base = chars.slice(0, CODE_NAME_MAX).join("");
+  return base;
+}
+function random4Digits(){
+  requireCrypto();
+  const buf = new Uint16Array(1);
+  const limit = 65536 - (65536 % 10000); // 60000: 0~9999를 균등하게 뽑는다(편향 제거)
+  let v;
+  do { crypto.getRandomValues(buf); v = buf[0]; } while(v >= limit);
+  return String(v % 10000).padStart(4, "0");
+}
+function codePairForName(name, avoid){
+  requireCrypto();
+  const base = cleanCodeName(name);
+  const taken = new Set();
+  (Array.isArray(avoid) ? avoid : students).forEach(s=>{
+    if(!s) return;
+    if(s.studentCode) taken.add(s.studentCode);
+    if(s.parentCode) taken.add(s.parentCode);
+  });
+  for(let i=0;i<100;i++){
+    const stu = base + random4Digits();
+    if(taken.has(stu)) continue;
+    const stuDigits = stu.slice(-4);
+    for(let j=0;j<20;j++){
+      const d2 = random4Digits();
+      if(d2 === stuDigits) continue; // 학생·학부모 4자리 숫자는 서로 다르게
+      const par = base + "부모" + d2;
+      if(!taken.has(par)) return { studentCode: stu, parentCode: par };
+    }
+  }
+  throw new Error("사용 가능한 코드를 만들지 못했습니다. 다시 시도해 주세요.");
+}
+const newCodePair = (name) => codePairForName(name);
+function validateCodeInput(code, who){
+  if(!code) return who + " 코드를 입력해 주세요.";
+  const len = Array.from(code).length;
+  if(len < CODE_MIN_LEN || len > CODE_MAX_LEN) return `${who} 코드는 ${CODE_MIN_LEN}~${CODE_MAX_LEN}자로 입력해 주세요.`;
+  if(/\s/.test(code)) return `${who} 코드에는 공백을 넣을 수 없습니다.`;
+  return "";
+}
+function isDuplicateCodeError(e){
+  const msg = String((e && e.message) || e || "").toUpperCase();
+  return msg.includes("CODE_DUPLICATE") || msg.includes("DUPLICATE") || String(e && e.code) === "23505";
 }
 const normRemoteStudent = r => ({ id:r.id, label:r.name, studentCode:r.student_code, parentCode:r.parent_code, active:r.active !== false, createdAt: r.created_at ? Date.parse(r.created_at) : Date.now(), testCount: Number(r.test_count)||0, avgScore: Number(r.avg_score)||0, wrongCount: Number(r.wrong_count)||0 });
 function normRemoteLog(raw){
@@ -761,16 +811,16 @@ function registerLoginFail(extra){
 
 function openLoginModal(){
   const slot = document.getElementById("modalSlot");
-  const input = el("input",{type:"text",placeholder:"접속 코드 (예: STU-..., PAR-...)",id:"codeIn"});
+  const input = el("input",{type:"text",placeholder:"접속 코드 (예: 장영성9172, 장영성부모4821)",id:"codeIn"});
   input.style.textTransform = "uppercase";
   input.setAttribute("autocapitalize","characters");
 
   const notice = el("div",{className:"notice info",style:"font-size:.9rem"});
-  notice.innerHTML = "<b>접속 코드 안내</b><br>• 학생/학부모: 선생님이 발급한 코드를 입력하세요. (예: <code>STU-12자리</code>, <code>PAR-12자리</code>)<br>• 선생님: 인터넷에 연결된 상태에서만 선생님 마스터 코드로 로그인할 수 있습니다. 마스터 코드는 화면에 표시되지 않습니다.";
+  notice.innerHTML = "<b>접속 코드 안내</b><br>• 학생/학부모: 선생님이 발급한 코드를 입력하세요. (예: <code>장영성9172</code>, <code>장영성부모4821</code>)<br>• 선생님: 인터넷에 연결된 상태에서만 선생님 마스터 코드로 로그인할 수 있습니다. 마스터 코드는 화면에 표시되지 않습니다.";
   const lockBox = el("div",{className:"notice bad",id:"lockBox",style:"font-size:.9rem;display:none"});
   const errorBox = el("div",{className:"notice bad",id:"loginError",role:"alert",style:"font-size:.9rem;display:none"});
 
-  const doLogin = ()=>{ handleCodeLogin(input.value.trim().toUpperCase()); };
+  const doLogin = ()=>{ handleCodeLogin(normalizeCode(input.value)); };
   const modal = el("div",{className:"modal-overlay"},
     el("div",{className:"modal"},
       el("h3",{textContent:"접속 코드로 로그인"}),
@@ -936,14 +986,24 @@ async function refreshTeacherData(manual){
 }
 async function reissueStudentCodes(st){
   if(!confirm(`"${st.label}" 학생의 코드를 새로 발급할까요? 지금 쓰던 코드는 바로 쓸 수 없게 됩니다.`)) return;
-  const pair = newCodePair();
   if(online()){
-    try{
-      await rpc("wordcard_teacher_reissue", { p_teacher_code: auth.code, p_id: st.id, p_student_code: pair.studentCode, p_parent_code: pair.parentCode });
-      await refreshTeacherData(true);
-    }catch(e){ alert("코드 재발급에 실패했습니다: " + ((e && e.message) || e)); }
+    for(let attempt=0; attempt<5; attempt++){
+      let pair;
+      try{ pair = newCodePair(st.label); }catch(e){ alert((e && e.message) || e); return; }
+      try{
+        await rpc("wordcard_teacher_reissue", { p_teacher_code: auth.code, p_id: st.id, p_student_code: pair.studentCode, p_parent_code: pair.parentCode });
+        await refreshTeacherData(true);
+        return;
+      }catch(e){
+        if(isDuplicateCodeError(e) && attempt < 4) continue;
+        alert("코드 재발급에 실패했습니다: " + ((e && e.message) || e));
+        return;
+      }
+    }
     return;
   }
+  let pair;
+  try{ pair = newCodePair(st.label); }catch(e){ alert((e && e.message) || e); return; }
   st.studentCode = pair.studentCode; st.parentCode = pair.parentCode;
   saveStudents(); render();
 }
@@ -985,35 +1045,77 @@ function renderTeacherPanel(){
 
   // Issue new student
   const nameIn = el("input",{type:"text",placeholder:"학생 이름 또는 식별 번호 (예: 김철수, 학생1, 중2A-01)",id:"stNameIn"});
+  const stuCodeIn = el("input",{type:"text",placeholder:"비워 두면 자동 생성 (예: 장영성9172)",id:"stStudentCodeIn",autocomplete:"off",spellcheck:false});
+  const parCodeIn = el("input",{type:"text",placeholder:"비워 두면 자동 생성 (예: 장영성부모4821)",id:"stParentCodeIn",autocomplete:"off",spellcheck:false});
+  stuCodeIn.setAttribute("autocapitalize","characters");
+  parCodeIn.setAttribute("autocapitalize","characters");
   const issueBtn = btn("학생·학부모 코드 발급", async ()=>{
     const label = nameIn.value.trim();
     if(!label){ alert("학생 이름 또는 식별자를 입력해 주세요."); return; }
-    const pair = newCodePair();
+    if(Array.from(label).length > 80){ alert("학생 이름은 80자 이하로 입력해 주세요."); return; }
+    const customStu = normalizeCode(stuCodeIn.value);
+    const customPar = normalizeCode(parCodeIn.value);
+    const isCustom = !!(customStu || customPar);
+    const buildPair = ()=>{
+      if(!isCustom) return newCodePair(label);
+      const auto = (!customStu || !customPar) ? codePairForName(label) : null;
+      return { studentCode: customStu || auto.studentCode, parentCode: customPar || auto.parentCode };
+    };
+    const validatePair = (pair)=>{
+      let msg = validateCodeInput(pair.studentCode, "학생");
+      if(msg) return msg;
+      msg = validateCodeInput(pair.parentCode, "학부모");
+      if(msg) return msg;
+      if(pair.studentCode === pair.parentCode) return "학생 코드와 학부모 코드는 같을 수 없습니다.";
+      if(students.some(s=>[s.studentCode, s.parentCode].includes(pair.studentCode) || [s.studentCode, s.parentCode].includes(pair.parentCode)))
+        return "이미 등록된 학생 또는 학부모 코드와 겹칩니다. 다른 코드를 입력해 주세요.";
+      return "";
+    };
+    let pair;
+    try{ pair = buildPair(); }catch(e){ alert((e && e.message) || e); return; }
+    let vmsg = validatePair(pair);
+    if(vmsg){ alert(vmsg); return; }
     if(online()){
       issueBtn.disabled = true;
-      try{
-        const id = await rpc("wordcard_teacher_create", { p_teacher_code: auth.code, p_name: label, p_student_code: pair.studentCode, p_parent_code: pair.parentCode });
-        students.push({ id, label, studentCode: pair.studentCode, parentCode: pair.parentCode, active: true, createdAt: Date.now() });
-        saveStudents();
-        nameIn.value = "";
-        await refreshTeacherData(true);
-      }catch(e){
-        issueBtn.disabled = false;
-        const msg = String((e && e.message) || e);
-        if(msg.includes("duplicate") || String(e && e.code) === "23505") alert("코드가 겹쳤습니다. 다시 한 번 눌러 주세요.");
-        else alert("학생을 등록하지 못했습니다: " + msg);
+      const maxAttempts = isCustom ? 1 : 5;
+      for(let attempt=0; attempt<maxAttempts; attempt++){
+        if(attempt > 0){
+          try{ pair = newCodePair(label); }catch(e){ break; }
+          if(validatePair(pair)) break;
+        }
+        try{
+          const id = await rpc("wordcard_teacher_create", { p_teacher_code: auth.code, p_name: label, p_student_code: pair.studentCode, p_parent_code: pair.parentCode });
+          students.push({ id, label, studentCode: pair.studentCode, parentCode: pair.parentCode, active: true, createdAt: Date.now() });
+          saveStudents();
+          nameIn.value = ""; stuCodeIn.value = ""; parCodeIn.value = "";
+          await refreshTeacherData(true);
+          return;
+        }catch(e){
+          if(isDuplicateCodeError(e) && attempt < maxAttempts - 1) continue;
+          issueBtn.disabled = false;
+          if(isDuplicateCodeError(e)) alert(isCustom ? "이미 사용 중인 코드입니다. 다른 코드를 입력해 주세요." : "코드가 겹쳤습니다. 다시 한 번 눌러 주세요.");
+          else alert("학생을 등록하지 못했습니다: " + ((e && e.message) || e));
+          return;
+        }
       }
+      issueBtn.disabled = false;
+      alert("코드를 만들지 못했습니다. 다시 시도해 주세요.");
       return;
     }
     const id = "st_" + Date.now().toString(36) + Math.random().toString(36).slice(2,5);
     students.push({ id, label, studentCode: pair.studentCode, parentCode: pair.parentCode, active: true, createdAt: Date.now() });
     saveStudents();
-    nameIn.value = "";
+    nameIn.value = ""; stuCodeIn.value = ""; parCodeIn.value = "";
     render();
   },"primary");
 
   panel.append(el("div",{style:"margin-top:14px"},
     el("label",{textContent:"새 학생 코드 발급"},nameIn),
+    el("div",{className:"two",style:"margin-top:10px"},
+      el("label",{textContent:"학생 코드 (선택)"},stuCodeIn),
+      el("label",{textContent:"학부모 코드 (선택)"},parCodeIn)
+    ),
+    el("p",{className:"help",textContent:"코드를 비워 두면 학생은 이름+4자리 숫자(예: 장영성9172), 학부모는 이름+부모+4자리 숫자(예: 장영성부모4821)로 자동 발급됩니다. 원하는 코드가 있으면 직접 입력해도 됩니다."}),
     el("div",{className:"row"},issueBtn)
   ));
 

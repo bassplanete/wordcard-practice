@@ -198,6 +198,7 @@ end $$;
 
 -- B-03/B-06: idempotent add (client_tx_id) + strict server-side payload validation
 drop function if exists public.wordcard_add_test(text, bigint, text, text, integer, integer, jsonb, boolean);
+drop function if exists public.wordcard_add_test(text, bigint, text, text, integer, integer, jsonb, boolean, text);
 create function public.wordcard_add_test(
   p_code text, p_t bigint, p_src text, p_type text, p_n integer, p_right integer, p_wrong jsonb, p_retry boolean,
   p_client_tx_id text default null
@@ -278,6 +279,7 @@ end $$;
 
 -- B-06: log clearing is teacher-only and targets one student by student_code
 drop function if exists public.wordcard_clear_log(text);
+drop function if exists public.wordcard_clear_log(text, text);
 create function public.wordcard_clear_log(p_teacher_code text, p_student_code text)
 returns void language plpgsql security definer set search_path = public as $$
 declare sid uuid;

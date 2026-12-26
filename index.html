@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://dgeciyqwnmufrsjslcjp.supabase.co wss://dgeciyqwnmufrsjslcjp.supabase.co; img-src 'self' data: blob:; base-uri 'self'; form-action 'self';">
 <title>단어카드 연습장</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
 <style>
@@ -254,8 +255,17 @@ try {
 const online = () => !!sb;
 async function rpc(name, args) {
   if (!sb) throw new Error("온라인 데이터베이스에 연결되지 않았습니다");
-  const { data, error } = await sb.rpc(name, args || {});
-  if (error) throw error;
+  const { data, error, status } = await sb.rpc(name, args || {});
+  if (error) {
+    // 서버가 response.status로 알려 준 오류(예: 선생님 코드 실패 401)는 본문이 비어 있어 메시지를 채운다.
+    let msg = (error && error.message) ? String(error.message) : "";
+    if (!msg && status === 401) msg = "선생님 코드가 올바르지 않거나 시도가 너무 많아 잠시 제한되었습니다.";
+    if (!msg && status === 429) msg = "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
+    if (!msg) msg = "요청을 처리하지 못했습니다.";
+    const err = new Error(msg);
+    if (error && error.code) err.code = error.code;
+    throw err;
+  }
   return data;
 }
 let cloudWarn = "";
@@ -428,7 +438,7 @@ function logForStudent(st){
 }
 
 /* ---------- 12레벨 단어장 (9,617단어) ---------- */
-const LEVELS_URL = "./data/words_12levels.json?v=1";
+const LEVELS_URL = "./data/words_12levels.json?v=2";
 const LEVEL_MAX = 12, LEVEL_DAY_MAX = 21;
 const LEVEL_META = {
   1:"중1 초반", 2:"중1", 3:"중1~중2", 4:"중2", 5:"중2~중3", 6:"중3",
@@ -475,7 +485,7 @@ function loadLevels(){
   if(levelsPromise) return levelsPromise;
   levelsState = "loading"; levelsError = "";
   if(tab !== "teacher") render();
-  levelsPromise = fetch(LEVELS_URL, {cache:"force-cache"})
+  levelsPromise = fetch(LEVELS_URL, {cache:"no-cache"})
     .then(r=>{ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .then(data=>{
       if(!Array.isArray(data) || !data.length) throw new Error("단어 데이터 형식이 올바르지 않습니다.");
@@ -508,10 +518,16 @@ function saveOverridesLocal(){
   catch(e){ return false; }
 }
 function overrideFor(id){ return wordOverrides[String(id)] || null; }
+function sameOverrideWord(a, b){
+  const f = v => String(v == null ? "" : v).normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  return f(a) === f(b);
+}
 function applyOverride(c){
   if(!c || c.id === undefined) return c;
   const ov = wordOverrides[String(c.id)];
   if(!ov) return c;
+  // R3-04: 저장 당시 철자와 지금 단어가 다르면(단어장 재생성 등) 엉뚱한 단어에 뜻이 덮이지 않도록 무시
+  if(ov.word && !sameOverrideWord(ov.word, c.word)) return c;
   const m = (typeof ov.meaning === "string" && ov.meaning.trim()) ? ov.meaning.trim() : c.meaning;
   const alt = Array.isArray(ov.alt) ? ov.alt.filter(a=>typeof a === "string" && a.trim()).map(a=>a.trim()) : c.alt;
   return Object.assign({}, c, {
@@ -546,6 +562,7 @@ function mergeCloudOverrides(rows){
     if(!r || r.id === undefined) return;
     const id = String(r.id);
     next[id] = {
+      word: typeof r.word === "string" ? r.word : null,
       meaning: typeof r.meaning === "string" ? r.meaning : null,
       alt: Array.isArray(r.alt) ? r.alt.map(String) : null,
       reviewed: !!r.reviewed,
@@ -576,7 +593,7 @@ async function refreshOverrides(manual){
       for(const id of pend){
         const ov = wordOverrides[id];
         try{
-          await rpc("wordcard_save_word_override", { p_teacher_code: auth.code, p_word_id: Number(id), p_meaning: ov.meaning, p_alt: ov.alt, p_reviewed: !!ov.reviewed, p_delete: false });
+          await rpc("wordcard_save_word_override", { p_teacher_code: auth.code, p_word_id: Number(id), p_meaning: ov.meaning, p_alt: ov.alt, p_reviewed: !!ov.reviewed, p_delete: false, p_word: ov.word || null });
           ov.pending = false; ov.cloud = true;
         }catch(e){ break; }
       }
@@ -598,12 +615,13 @@ async function refreshOverrides(manual){
     overridesRefreshing = false;
   }
 }
-async function saveWordOverride(id, meaning, alt, reviewed, del){
+async function saveWordOverride(id, meaning, alt, reviewed, del, word){
   const key = String(id);
   if(del){
     delete wordOverrides[key];
   } else {
     wordOverrides[key] = {
+      word: word || null,
       meaning: meaning ? meaning : null,
       alt: alt && alt.length ? alt : null,
       reviewed: !!reviewed,
@@ -620,7 +638,8 @@ async function saveWordOverride(id, meaning, alt, reviewed, del){
         p_meaning: del ? null : (meaning || null),
         p_alt: del ? null : (alt && alt.length ? alt : null),
         p_reviewed: del ? false : !!reviewed,
-        p_delete: !!del
+        p_delete: !!del,
+        p_word: del ? null : (word || null)
       });
       cloudOk = true; overridesCloud = true;
       if(!del && wordOverrides[key]){ wordOverrides[key].pending = false; wordOverrides[key].cloud = true; saveOverridesLocal(); }
@@ -853,7 +872,7 @@ function noteAnswer(card,ok){
   return r;
 }
 const notebook=()=>Object.values(log.words).filter(r=>!r.ok).map(r=>({word:r.w,meaning:r.m}));
-const nspell=s=>norm(s).replace(/[-\s~…]/g,"");
+const nspell=s=>norm(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/['’`.\-\s~…]/g,"");
 const deckLabel=()=>opt.source==="levels"?`12L L${opt.level} DAY ${opt.lfrom}${opt.lto>opt.lfrom?"~"+opt.lto:""}${opt.lfilter&&opt.lfilter!=="all"?" "+LFILTER_SHORT[opt.lfilter]:""}${opt.also?"":" 경계제외"}`:opt.source==="book"?`DAY ${opt.from}${opt.to>opt.from?"~"+opt.to:""}`:opt.source==="notes"?"오답노트":"직접 입력";
 const canSpeak=typeof window.speechSynthesis!=="undefined" && typeof window.SpeechSynthesisUtterance!=="undefined";
 let voices=[];
@@ -1256,7 +1275,7 @@ function reviewRow(base, eff){
     if(!meaning){ alert("뜻을 입력해 주세요."); return; }
     const alt = altIn.value.split(/[,，\n]+/).map(t=>t.trim()).filter(Boolean).slice(0,8);
     saveBtn.disabled = true; saveBtn.textContent = "저장 중...";
-    const res = await saveWordOverride(base.id, meaning, alt, doneBox.checked, false);
+    const res = await saveWordOverride(base.id, meaning, alt, doneBox.checked, false, base.word);
     reviewNotice = res.cloudOk
       ? `“${base.word}” 저장했습니다. 학습·시험·프린트에 바로 반영됩니다.`
       : `“${base.word}”를 이 기기에 저장했습니다.` + (res.cloudErr ? ` 클라우드 저장은 실패했습니다: ${res.cloudErr}` : " (오프라인)");
@@ -1268,7 +1287,7 @@ function reviewRow(base, eff){
     if(!ov) return;
     if(!confirm(`“${base.word}”의 뜻을 원본으로 되돌릴까요?`)) return;
     rstBtn.disabled = true;
-    const res = await saveWordOverride(base.id, null, null, false, true);
+    const res = await saveWordOverride(base.id, null, null, false, true, base.word);
     reviewNotice = res.cloudOk
       ? `“${base.word}”를 원본으로 되돌렸습니다.`
       : `“${base.word}”를 이 기기에서만 원본으로 되돌렸습니다.` + (res.cloudErr ? ` (${res.cloudErr})` : "");

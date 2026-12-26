@@ -437,9 +437,9 @@ function logForStudent(st){
   return loadLogForKey(studentLogKey(st.id));
 }
 
-/* ---------- 12레벨 단어장 (9,617단어) ---------- */
-const LEVELS_URL = "./data/words_12levels.json?v=2";
-const LEVEL_MAX = 12, LEVEL_DAY_MAX = 21;
+/* ---------- 12레벨 단어장 (9,600단어) ---------- */
+const LEVELS_URL = "./data/words_12levels.json?v=3";
+const LEVEL_MAX = 12, LEVEL_DAY_MAX = 20;
 const LEVEL_META = {
   1:"중1 초반", 2:"중1", 3:"중1~중2", 4:"중2", 5:"중2~중3", 6:"중3",
   7:"중3~고1", 8:"고1", 9:"고1~고2", 10:"고2", 11:"고2~고3", 12:"고3~수능 상위"
@@ -655,7 +655,7 @@ wordOverrides = loadOverridesLocal();
 
 /* Options & Deck */
 function loadOptions(){
-  const o = {v:2,source:"levels",from:1,to:1,count:20,hint:true,level:1,lfrom:1,lto:21,also:true,lfilter:"all"};
+  const o = {v:2,source:"levels",from:1,to:1,count:20,hint:true,level:1,lfrom:1,lto:20,also:true,lfilter:"all"};
   try{
     const v = JSON.parse(localStorage.getItem(OPT_KEY)) || {};
     const v2 = v.v === 2;
@@ -1731,7 +1731,7 @@ function renderBook(){
     el("details",{},el("summary",{textContent:"고른 단어 목록 보기"}),list)));
 }
 function renderDeck(){
-  main.append(el("div",{className:"seg wrap-seg"},...[["levels","12레벨 단어장 (9,617)"],["book","워드마스터 2,000 (기존)"],["custom","직접 입력"],["notes","오답노트"]].map(([v,t])=>{
+  main.append(el("div",{className:"seg wrap-seg"},...[["levels","12레벨 단어장 (9,600)"],["book","워드마스터 2,000 (기존)"],["custom","직접 입력"],["notes","오답노트"]].map(([v,t])=>{
     const b = btn(t,()=>use({source:v})); b.setAttribute("aria-pressed",String(opt.source===v)); return b;
   })));
   if(!storageOK) main.append(el("div",{className:"notice bad",textContent:"이 브라우저에서는 저장할 수 없습니다. 새로고침하면 처음 상태로 돌아갑니다."}));
@@ -1762,7 +1762,7 @@ function renderLevelsGate(){
   if(levelsState === "error"){
     panel.append(
       el("h2",{textContent:"12레벨 단어장을 불러오지 못했습니다"}),
-      el("div",{className:"notice bad",textContent:"9,617개 단어 파일을 내려받지 못했습니다." + (levelsError ? ` (${levelsError})` : "")}),
+      el("div",{className:"notice bad",textContent:"9,600개 단어 파일을 내려받지 못했습니다." + (levelsError ? ` (${levelsError})` : "")}),
       el("p",{className:"help",textContent:"인터넷 연결을 확인한 뒤 다시 시도해 주세요. 워드마스터 2,000 단어장은 그대로 쓸 수 있습니다."}),
       el("div",{className:"row"},
         btn("다시 시도", ()=>loadLevels(), "primary"),
@@ -1774,7 +1774,7 @@ function renderLevelsGate(){
     panel.append(el("div",{className:"loading-box"},
       sp,
       el("h2",{textContent:"12레벨 단어장 불러오는 중…"}),
-      el("p",{className:"help",textContent:"9,617개 단어를 내려받고 있어요. 잠시만 기다려 주세요."})));
+      el("p",{className:"help",textContent:"9,600개 단어를 내려받고 있어요. 잠시만 기다려 주세요."})));
   }
   main.append(panel);
 }
@@ -1813,7 +1813,7 @@ function renderLevelsPanel(){
     el("div",{className:"two",style:"margin-top:12px"},
       el("div",{},el("label",{htmlFor:"lfrom",textContent:"DAY 시작"}),daySel("lfrom", opt.lfrom, v=>use({lfrom:v, lto:Math.max(v,opt.lto)}))),
       el("div",{},el("label",{htmlFor:"lto",textContent:"DAY 끝"}),daySel("lto", opt.lto, v=>use({lto:v, lfrom:Math.min(v,opt.lfrom)})))),
-    !allDays ? el("div",{className:"row"}, btn("전체 DAY (1~21)", ()=>use({lfrom:1,lto:LEVEL_DAY_MAX}), "btn-sm")) : null,
+    !allDays ? el("div",{className:"row"}, btn("전체 DAY (1~20)", ()=>use({lfrom:1,lto:LEVEL_DAY_MAX}), "btn-sm")) : null,
     el("label",{className:"check",style:"justify-content:flex-start;margin-top:10px"}, alsoBox,
       `경계 단어 포함 (이웃 레벨 경계 단어 ${st.boundary[opt.level]||0}개)`),
     el("p",{className:"help",textContent:"경계 단어는 레벨을 12단계로 나누며 이웃 레벨에 걸쳐 있는 단어입니다. 체크하면 이 레벨 단어와 함께 나옵니다."}),

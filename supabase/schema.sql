@@ -94,7 +94,7 @@ create table if not exists public.login_attempts (
 );
 create index if not exists login_attempts_updated_idx on public.login_attempts(updated_at);
 
--- 12레벨 단어장(9,617단어) 선생님 뜻 검수: 단어 id별 뜻/보조 뜻 override.
+-- 12레벨 단어장(9,600단어) 선생님 뜻 검수: 단어 id별 뜻/보조 뜻 override.
 -- 공개 읽기는 RPC(wordcard_get_word_overrides)로만, 쓰기는 선생님 코드 확인 RPC로만 허용한다.
 create table if not exists public.word_overrides (
   word_id integer primary key,

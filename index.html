@@ -144,6 +144,51 @@ th{background:var(--bg);font-weight:700;color:var(--muted)}
 .sheet .write-lines{display:grid;gap:6px}
 .sheet .write-lines i{display:block;border-bottom:1px dotted #666;height:20px}
 .sheet .exam-head{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.92rem;margin:6px 0 16px;color:#000}
+
+/* 12레벨 단어장 */
+.seg.wrap-seg{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.lvl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px;margin-top:6px}
+.lvl-btn{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 4px;min-height:58px;line-height:1.25}
+.lvl-btn b{font-size:.95rem}
+.lvl-btn span{font-size:.76rem;color:var(--muted)}
+.lvl-btn small{font-size:.72rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.lvl-btn[aria-pressed="true"]{background:var(--soft);border-color:var(--accent);font-weight:700}
+.badges{display:inline-flex;flex-wrap:wrap;gap:4px;vertical-align:middle}
+.badge{display:inline-block;font-size:.72rem;font-weight:700;line-height:1.35;padding:1px 7px;border-radius:20px;border:1px solid transparent;white-space:nowrap}
+.badge.core{background:var(--student-bg);color:var(--student)}
+.badge.phrase{background:var(--teacher-bg);color:var(--teacher)}
+.badge.review{background:var(--parent-bg);color:var(--parent)}
+.badge.ok{background:var(--good-bg);color:var(--good)}
+.badge.boundary{background:var(--soft);color:var(--accent)}
+.face .badges{margin-top:4px}
+.wli{border-top:1px solid var(--line);padding:8px 0}
+.wli-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.wli-word{font-weight:700}
+.wli-meaning{margin-top:2px}
+.wli-alt,.alt-hint{color:var(--muted);font-size:.88rem;margin-top:2px}
+.prompt-alt{display:block;font-size:.9rem;font-weight:400;color:var(--muted);margin-top:4px}
+.prompt .badges{justify-content:center;margin-top:6px}
+.card.recall .meaning{flex-direction:column;gap:6px}
+.card.recall .meaning .meaning-main{display:block}
+.card.recall .meaning .alt-line{display:flex;flex-direction:column;gap:4px;font-size:.95rem;font-weight:500;line-height:1.45;color:var(--muted)}
+.sheet .sheet-alt{font-size:.85rem;color:#333;margin-top:2px}
+.sheet .pbadges{font-size:8.5pt;color:#444;margin-top:2px}
+.loading-box{display:flex;flex-direction:column;align-items:center;gap:8px;padding:26px 10px}
+.spinner{width:26px;height:26px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation:none}}
+
+/* 선생님 단어 뜻 검수 */
+.rv-item{border-top:1px solid var(--line);padding:12px 0}
+.rv-top{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rv-word{font-weight:700;font-size:1.05rem}
+.rv-meta{color:var(--muted);font-size:.85rem}
+.rv-field{margin-top:6px}
+.rv-field label{font-size:.82rem;color:var(--muted);margin-bottom:2px}
+.rv-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.rv-orig{font-size:.82rem;color:var(--muted);margin-top:4px}
+.rv-done{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-weight:500}
+.rv-done input{width:20px;height:20px}
 @media print{
   @page{size:A4;margin:14mm}
   html,body{background:#fff !important}
@@ -382,15 +427,230 @@ function logForStudent(st){
   return loadLogForKey(studentLogKey(st.id));
 }
 
+/* ---------- 12레벨 단어장 (9,617단어) ---------- */
+const LEVELS_URL = "./data/words_12levels.json?v=1";
+const LEVEL_MAX = 12, LEVEL_DAY_MAX = 21;
+const LEVEL_META = {
+  1:"중1 초반", 2:"중1", 3:"중1~중2", 4:"중2", 5:"중2~중3", 6:"중3",
+  7:"중3~고1", 8:"고1", 9:"고1~고2", 10:"고2", 11:"고2~고3", 12:"고3~수능 상위"
+};
+const LFILTER_LABEL = {all:"전체", core:"기출만", phrase:"숙어만", review:"검수 필요만"};
+const LFILTER_SHORT = {all:"", core:"기출", phrase:"숙어", review:"검수"};
+const OVERRIDES_KEY = "wordcard-practice:word-overrides:v1";
+let LEVELS = null, LEVEL_STATS = null;
+let levelsState = "idle", levelsError = "", levelsPromise = null;
+let wordOverrides = {};
+let overridesCloud = false, overridesCloudChecked = false;
+
+function normalizeLevelWord(x){
+  return {
+    id: Number(x && x.id) || 0,
+    word: String((x && x.word) || "").trim(),
+    meaning: String((x && x.meaning) || ""),
+    alt: Array.isArray(x && x.alt) ? x.alt.filter(a => typeof a === "string" && a.trim()).map(a => a.trim()) : [],
+    level: Number(x && x.level) || 1,
+    day: Number(x && x.day) || 1,
+    also_levels: Array.isArray(x && x.also_levels) ? x.also_levels.map(Number).filter(n => n >= 1 && n <= 12) : [],
+    tier: String((x && x.tier) || ""),
+    core: !!(x && x.core),
+    review: !!(x && x.review),
+    phrase: !!(x && x.phrase),
+    source: String((x && x.source) || "")
+  };
+}
+function computeLevelStats(){
+  const own = {}, boundary = {}, core = {}, phrase = {}, review = {};
+  for(let n=1; n<=LEVEL_MAX; n++){ own[n]=0; boundary[n]=0; core[n]=0; phrase[n]=0; review[n]=0; }
+  LEVELS.forEach(c=>{
+    if(own[c.level] !== undefined) own[c.level]++;
+    c.also_levels.forEach(n=>{ if(boundary[n] !== undefined) boundary[n]++; });
+    if(c.core && core[c.level] !== undefined) core[c.level]++;
+    if(c.phrase && phrase[c.level] !== undefined) phrase[c.level]++;
+    if(c.review && review[c.level] !== undefined) review[c.level]++;
+  });
+  LEVEL_STATS = {own, boundary, core, phrase, review, total: LEVELS.length};
+}
+function loadLevels(){
+  if(levelsState === "ready") return Promise.resolve(LEVELS);
+  if(levelsPromise) return levelsPromise;
+  levelsState = "loading"; levelsError = "";
+  if(tab !== "teacher") render();
+  levelsPromise = fetch(LEVELS_URL, {cache:"force-cache"})
+    .then(r=>{ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then(data=>{
+      if(!Array.isArray(data) || !data.length) throw new Error("단어 데이터 형식이 올바르지 않습니다.");
+      LEVELS = data.map(normalizeLevelWord).filter(c=>c.word && c.meaning);
+      computeLevelStats();
+      levelsState = "ready"; levelsPromise = null;
+      if(opt.source === "levels"){ deck = activeDeck(); resetStudy(); }
+      if(tab !== "teacher") render();
+      return LEVELS;
+    })
+    .catch(e=>{
+      levelsState = "error"; levelsError = (e && e.message) || String(e); levelsPromise = null;
+      if(tab !== "teacher") render();
+      return null;
+    });
+  return levelsPromise;
+}
+function loadOverridesLocal(){
+  try{
+    const raw = localStorage.getItem(OVERRIDES_KEY);
+    if(raw){
+      const v = JSON.parse(raw);
+      if(v && typeof v === "object" && !Array.isArray(v)) return v;
+    }
+  }catch(e){}
+  return {};
+}
+function saveOverridesLocal(){
+  try{ localStorage.setItem(OVERRIDES_KEY, JSON.stringify(wordOverrides)); return true; }
+  catch(e){ return false; }
+}
+function overrideFor(id){ return wordOverrides[String(id)] || null; }
+function applyOverride(c){
+  if(!c || c.id === undefined) return c;
+  const ov = wordOverrides[String(c.id)];
+  if(!ov) return c;
+  const m = (typeof ov.meaning === "string" && ov.meaning.trim()) ? ov.meaning.trim() : c.meaning;
+  const alt = Array.isArray(ov.alt) ? ov.alt.filter(a=>typeof a === "string" && a.trim()).map(a=>a.trim()) : c.alt;
+  return Object.assign({}, c, {
+    meaning: m,
+    alt: alt,
+    review: ov.reviewed ? false : c.review,
+    reviewed: !!ov.reviewed,
+    overridden: true
+  });
+}
+function levelDeck(){
+  if(levelsState !== "ready" || !LEVELS) return [];
+  const lv = opt.level, from = opt.lfrom, to = opt.lto, also = opt.also !== false, flt = opt.lfilter || "all";
+  const out = [];
+  for(const base of LEVELS){
+    const inLevel = base.level === lv || (also && base.also_levels.indexOf(lv) !== -1);
+    if(!inLevel) continue;
+    if(base.day < from || base.day > to) continue;
+    const c = applyOverride(base);
+    if(flt === "core" && !c.core) continue;
+    if(flt === "phrase" && !c.phrase) continue;
+    if(flt === "review" && !c.review) continue;
+    out.push(c);
+  }
+  out.sort((a,b)=> a.day - b.day || a.id - b.id);
+  return out;
+}
+function mergeCloudOverrides(rows){
+  const list = Array.isArray(rows) ? rows : (rows && typeof rows === "object" ? Object.values(rows) : []);
+  const next = {};
+  list.forEach(r=>{
+    if(!r || r.id === undefined) return;
+    const id = String(r.id);
+    next[id] = {
+      meaning: typeof r.meaning === "string" ? r.meaning : null,
+      alt: Array.isArray(r.alt) ? r.alt.map(String) : null,
+      reviewed: !!r.reviewed,
+      updatedAt: Number(r.updatedAt) || 0,
+      cloud: true
+    };
+  });
+  Object.keys(wordOverrides).forEach(id=>{
+    const loc = wordOverrides[id];
+    if(loc && loc.pending && !next[id]) next[id] = loc;
+    else if(loc && loc.pending && next[id] && (loc.updatedAt || 0) > (next[id].updatedAt || 0)) next[id] = loc;
+  });
+  wordOverrides = next;
+  saveOverridesLocal();
+}
+let overridesRefreshing = false;
+async function refreshOverrides(manual){
+  if(!online() || overridesRefreshing) return false;
+  overridesRefreshing = true;
+  try{
+    const before = JSON.stringify(wordOverrides);
+    const wasChecked = overridesCloudChecked;
+    const data = await rpc("wordcard_get_word_overrides", {});
+    overridesCloud = true; overridesCloudChecked = true;
+    mergeCloudOverrides(data);
+    if(auth.role === "teacher"){
+      const pend = Object.keys(wordOverrides).filter(id=>wordOverrides[id] && wordOverrides[id].pending);
+      for(const id of pend){
+        const ov = wordOverrides[id];
+        try{
+          await rpc("wordcard_save_word_override", { p_teacher_code: auth.code, p_word_id: Number(id), p_meaning: ov.meaning, p_alt: ov.alt, p_reviewed: !!ov.reviewed, p_delete: false });
+          ov.pending = false; ov.cloud = true;
+        }catch(e){ break; }
+      }
+      saveOverridesLocal();
+    }
+    const changed = JSON.stringify(wordOverrides) !== before;
+    if(changed && opt.source === "levels"){ deck = activeDeck(); resetStudy(); }
+    if(changed || !wasChecked){
+      if(tab === "review" || tab === "deck") render();
+    }
+    return true;
+  }catch(e){
+    const wasChecked = overridesCloudChecked;
+    overridesCloud = false; overridesCloudChecked = true;
+    if(!wasChecked && tab === "review") render();
+    if(manual) alert("클라우드에서 뜻 수정 목록을 불러오지 못했습니다: " + ((e && e.message) || e));
+    return false;
+  }finally{
+    overridesRefreshing = false;
+  }
+}
+async function saveWordOverride(id, meaning, alt, reviewed, del){
+  const key = String(id);
+  if(del){
+    delete wordOverrides[key];
+  } else {
+    wordOverrides[key] = {
+      meaning: meaning ? meaning : null,
+      alt: alt && alt.length ? alt : null,
+      reviewed: !!reviewed,
+      updatedAt: Date.now(),
+      pending: true
+    };
+  }
+  saveOverridesLocal();
+  let cloudOk = false, cloudErr = "";
+  if(online()){
+    try{
+      await rpc("wordcard_save_word_override", {
+        p_teacher_code: auth.code, p_word_id: Number(id),
+        p_meaning: del ? null : (meaning || null),
+        p_alt: del ? null : (alt && alt.length ? alt : null),
+        p_reviewed: del ? false : !!reviewed,
+        p_delete: !!del
+      });
+      cloudOk = true; overridesCloud = true;
+      if(!del && wordOverrides[key]){ wordOverrides[key].pending = false; wordOverrides[key].cloud = true; saveOverridesLocal(); }
+    }catch(e){
+      cloudErr = (e && e.message) || String(e);
+      overridesCloud = false;
+    }
+  }
+  if(opt.source === "levels"){ deck = activeDeck(); resetStudy(); }
+  return {cloudOk, cloudErr};
+}
+wordOverrides = loadOverridesLocal();
+
 /* Options & Deck */
 function loadOptions(){
-  const o = {source:"book",from:1,to:1,count:20,hint:true};
+  const o = {v:2,source:"levels",from:1,to:1,count:20,hint:true,level:1,lfrom:1,lto:21,also:true,lfilter:"all"};
   try{
     const v = JSON.parse(localStorage.getItem(OPT_KEY)) || {};
-    if(v.source==="custom"||v.source==="book"||v.source==="notes") o.source=v.source;
+    const v2 = v.v === 2;
+    // v2 이전에 저장된 기본값(워드마스터)은 새 12레벨 단어장을 기본으로 한 번 전환한다.
+    if(v.source==="custom"||v.source==="notes") o.source=v.source;
+    else if(v2 && (v.source==="levels"||v.source==="book")) o.source=v.source;
     if(Number.isInteger(v.from)&&Number.isInteger(v.to)&&v.from>=1&&v.to<=DAYS&&v.from<=v.to){ o.from=v.from; o.to=v.to; }
     if(Number.isInteger(v.count)&&v.count>=0&&v.count<=2000) o.count=v.count;
     if(typeof v.hint==="boolean") o.hint=v.hint;
+    if(Number.isInteger(v.level)&&v.level>=1&&v.level<=LEVEL_MAX) o.level=v.level;
+    if(Number.isInteger(v.lfrom)&&Number.isInteger(v.lto)&&v.lfrom>=1&&v.lto<=LEVEL_DAY_MAX&&v.lfrom<=v.lto){ o.lfrom=v.lfrom; o.lto=v.lto; }
+    if(typeof v.also==="boolean") o.also=v.also;
+    if(v.lfilter && LFILTER_LABEL[v.lfilter]) o.lfilter=v.lfilter;
+    if(!v2){ try{ localStorage.setItem(OPT_KEY, JSON.stringify(o)); }catch(e){} }
   }catch(e){}
   return o;
 }
@@ -593,8 +853,8 @@ function noteAnswer(card,ok){
   return r;
 }
 const notebook=()=>Object.values(log.words).filter(r=>!r.ok).map(r=>({word:r.w,meaning:r.m}));
-const nspell=s=>norm(s).replace(/[-\s]/g,"");
-const deckLabel=()=>opt.source==="book"?`DAY ${opt.from}${opt.to>opt.from?"~"+opt.to:""}`:opt.source==="notes"?"오답노트":"직접 입력";
+const nspell=s=>norm(s).replace(/[-\s~…]/g,"");
+const deckLabel=()=>opt.source==="levels"?`12L L${opt.level} DAY ${opt.lfrom}${opt.lto>opt.lfrom?"~"+opt.lto:""}${opt.lfilter&&opt.lfilter!=="all"?" "+LFILTER_SHORT[opt.lfilter]:""}${opt.also?"":" 경계제외"}`:opt.source==="book"?`DAY ${opt.from}${opt.to>opt.from?"~"+opt.to:""}`:opt.source==="notes"?"오답노트":"직접 입력";
 const canSpeak=typeof window.speechSynthesis!=="undefined" && typeof window.SpeechSynthesisUtterance!=="undefined";
 let voices=[];
 function loadVoices(){ try{ voices=speechSynthesis.getVoices()||[]; }catch(e){ voices=[]; } }
@@ -639,9 +899,9 @@ const withUk=w=>uk(w)?`${w} (영국식 ${uk(w)})`:w;
 let custom = loadDeck();
 let opt = loadOptions();
 const bookRange = (from,to) => BOOK.slice((from-1)*40, to*40);
-const activeDeck = () => opt.source==="book" ? bookRange(opt.from,opt.to) : opt.source==="notes" ? notebook() : custom;
+const activeDeck = () => opt.source==="levels" ? levelDeck() : opt.source==="book" ? bookRange(opt.from,opt.to) : opt.source==="notes" ? notebook() : custom;
 let deck = activeDeck();
-if(!deck.length){ opt.source="book"; deck=activeDeck(); }
+if(!deck.length && opt.source!=="levels"){ opt.source="levels"; deck=activeDeck(); }
 let tab = auth.role === "parent" ? "log" : "deck";
 let draft = toText(custom);
 let previous = null;
@@ -680,6 +940,7 @@ function renderNav(){
   ];
 
   if(auth.role === "teacher"){
+    tabs.push(["review", "뜻 검수"]);
     tabs.push(["teacher", "학생 관리"]);
   }
 
@@ -693,6 +954,7 @@ function renderNav(){
         return;
       }
       tab = k; message=null; logAsk=false; reportText=null; flashNotice=""; render();
+      if(k==="review" && levelsState!=="ready") loadLevels();
     };
     nav.append(b);
   });
@@ -740,8 +1002,7 @@ function render(){
   renderRoleBar();
   renderNav();
 
-  const label = opt.source==="book" ? `워드마스터 DAY ${opt.from}${opt.to>opt.from?"~"+opt.to:""}` : opt.source==="notes" ? "오답노트" : "직접 입력";
-  document.getElementById("sub").textContent = `지금 단어장: ${label} · ${deck.length}개 단어`;
+  document.getElementById("sub").textContent = `지금 단어장: ${deckTitle()} · ${deck.length}개 단어`;
 
   main.replaceChildren();
   if(flashNotice){
@@ -749,11 +1010,19 @@ function render(){
     fn.setAttribute("role","status");
     main.append(fn);
   }
+  const studyTabs = ["deck","flash","mc","spell","spellstudy","print"];
+  const needsLevels = (tab === "review") || (opt.source === "levels" && studyTabs.indexOf(tab) !== -1);
+  if(needsLevels && levelsState !== "ready"){
+    renderLevelsGate();
+    if(levelsState === "idle") loadLevels();
+    return;
+  }
   if(tab==="deck") renderDeck();
   else if(tab==="flash") renderFlash();
   else if(tab==="spellstudy") renderSpellStudy();
   else if(tab==="print") renderPrint();
   else if(tab==="log") renderLog();
+  else if(tab==="review") renderReviewPanel();
   else if(tab==="teacher") renderTeacherPanel();
   else renderQuiz(tab);
 }
@@ -906,6 +1175,7 @@ async function handleCodeLogin(code){
     flashNotice = "";
     render();
     refreshTeacherData();
+    refreshOverrides();
     return;
   }
 
@@ -954,6 +1224,141 @@ async function refreshStudentLog(){
     if(!pendingSync.some(x=>x.code === auth.code)) cloudWarn = "";
     if(tab === "log" || tab === "deck" || tab === "notes") render();
   }catch(e){ /* keep the cached local copy while offline */ }
+}
+
+/* ---------- 선생님: 단어 뜻 검수 ---------- */
+const reviewState = {filter:"review", q:"", limit:60};
+let reviewNotice = "";
+function reviewMatchesQuery(c, q){
+  if(!q) return true;
+  const s = q.trim().toLowerCase();
+  if(!s) return true;
+  const lm = s.match(/^(?:레벨|level|l)?\s*(\d{1,2})$/);
+  if(lm){
+    const n = parseInt(lm[1], 10);
+    if(n>=1 && n<=LEVEL_MAX && (c.level===n || (c.also_levels||[]).indexOf(n)!==-1)) return true;
+  }
+  const hay = `${c.word} ${c.meaning} ${(c.alt||[]).join(" ")} L${c.level} 레벨${c.level} ${c.tier} DAY${c.day} day${c.day}`.toLowerCase();
+  return s.split(/\s+/).every(tok=>hay.indexOf(tok)!==-1);
+}
+function reviewRow(base, eff){
+  const ov = wordOverrides[String(base.id)];
+  const mIn = el("input",{type:"text",value:eff.meaning,autocomplete:"off",placeholder:"뜻"});
+  mIn.setAttribute("aria-label", `${base.word} 뜻`);
+  const altIn = el("input",{type:"text",value:(eff.alt||[]).join(", "),autocomplete:"off",placeholder:"보조 뜻 (쉼표로 구분, 없으면 비워 두세요)"});
+  altIn.setAttribute("aria-label", `${base.word} 보조 뜻`);
+  const doneBox = el("input",{type:"checkbox",checked:!!(ov && ov.reviewed)});
+  const status = ov ? (ov.pending ? "이 기기에만 저장됨 (클라우드 대기)" : "수정 저장됨") : (base.review ? "검수 필요" : "원본");
+  const rBadges = badgeEls(eff, -1);
+
+  const saveBtn = btn("저장", async ()=>{
+    const meaning = mIn.value.trim();
+    if(!meaning){ alert("뜻을 입력해 주세요."); return; }
+    const alt = altIn.value.split(/[,，\n]+/).map(t=>t.trim()).filter(Boolean).slice(0,8);
+    saveBtn.disabled = true; saveBtn.textContent = "저장 중...";
+    const res = await saveWordOverride(base.id, meaning, alt, doneBox.checked, false);
+    reviewNotice = res.cloudOk
+      ? `“${base.word}” 저장했습니다. 학습·시험·프린트에 바로 반영됩니다.`
+      : `“${base.word}”를 이 기기에 저장했습니다.` + (res.cloudErr ? ` 클라우드 저장은 실패했습니다: ${res.cloudErr}` : " (오프라인)");
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  }, "primary btn-sm");
+  const rstBtn = btn("원복", async ()=>{
+    if(!ov) return;
+    if(!confirm(`“${base.word}”의 뜻을 원본으로 되돌릴까요?`)) return;
+    rstBtn.disabled = true;
+    const res = await saveWordOverride(base.id, null, null, false, true);
+    reviewNotice = res.cloudOk
+      ? `“${base.word}”를 원본으로 되돌렸습니다.`
+      : `“${base.word}”를 이 기기에서만 원본으로 되돌렸습니다.` + (res.cloudErr ? ` (${res.cloudErr})` : "");
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  }, "btn-sm");
+  rstBtn.disabled = !ov;
+
+  return el("div",{className:"rv-item"},
+    el("div",{className:"rv-top"},
+      el("span",{className:"rv-word",textContent:base.word}),
+      el("span",{className:"rv-meta",textContent:`L${base.level} · DAY ${base.day} · ${base.tier||""}`}),
+      rBadges.length ? el("span",{className:"badges"},...rBadges) : null),
+    el("div",{className:"rv-orig",textContent:`원본: ${base.meaning}` + (base.alt && base.alt.length ? ` / ${base.alt.join(" / ")}` : "")}),
+    el("div",{className:"rv-field"},el("label",{textContent:"뜻 (meaning)"}),mIn),
+    el("div",{className:"rv-field"},el("label",{textContent:"보조 뜻 (alt, 쉼표로 구분)"}),altIn),
+    el("label",{className:"rv-done"},doneBox,"검수 완료로 표시"),
+    el("div",{className:"rv-actions"},saveBtn,rstBtn,el("span",{className:"rv-meta",textContent:status}))
+  );
+}
+function renderReviewPanel(){
+  if(levelsState !== "ready" || !LEVELS) return;
+  if(!overridesCloudChecked && online()) refreshOverrides();
+  let nReview=0, nEdited=0, nReviewed=0;
+  const effs = LEVELS.map(b=>applyOverride(b));
+  effs.forEach(e=>{
+    if(e.review) nReview++;
+    if(e.overridden) nEdited++;
+    if(e.reviewed) nReviewed++;
+  });
+  const fl = reviewState.filter, q = reviewState.q;
+  const rows = [];
+  for(let i=0;i<LEVELS.length;i++){
+    const e = effs[i];
+    if(fl==="review" && !e.review) continue;
+    if(fl==="edited" && !e.overridden) continue;
+    if(fl==="reviewed" && !e.reviewed) continue;
+    if(!reviewMatchesQuery(e, q)) continue;
+    rows.push({base:LEVELS[i], eff:e});
+  }
+  const total = rows.length;
+  const shown = rows.slice(0, reviewState.limit);
+
+  const qIn = el("input",{id:"rvQuery",type:"text",value:q,placeholder:"영단어·뜻·레벨·DAY 검색 (예: apple, 레벨 3, L7)"});
+  qIn.setAttribute("autocomplete","off");
+  qIn.style.marginTop = "4px";
+  const doSearch = ()=>{ reviewState.q = qIn.value.trim(); reviewState.limit = 60; render(); };
+  const searchForm = el("form",{style:"margin-top:10px"}, qIn,
+    el("div",{className:"row"},
+      el("button",{type:"submit",className:"primary",textContent:"검색"}),
+      btn("검색어 지우기", ()=>{ reviewState.q=""; qIn.value=""; reviewState.limit=60; render(); })));
+  searchForm.onsubmit = e=>{ e.preventDefault(); doSearch(); };
+
+  const filterSeg = el("div",{className:"seg"},...[
+    ["review", `검수 필요만 (${nReview})`],
+    ["edited", `수정됨만 (${nEdited})`],
+    ["reviewed", `검수 완료 (${nReviewed})`],
+    ["all", `전체 (${LEVELS.length})`]
+  ].map(([v,t])=>{
+    const b = btn(t, ()=>{ reviewState.filter=v; reviewState.limit=60; render(); });
+    b.setAttribute("aria-pressed", String(fl===v));
+    return b;
+  }));
+
+  let cloudNotice;
+  if(!online()) cloudNotice = el("div",{className:"notice",textContent:"오프라인 상태입니다. 저장한 뜻은 이 기기에만 보관됩니다."});
+  else if(!overridesCloudChecked) cloudNotice = el("div",{className:"notice",textContent:"☁️ 클라우드 뜻 수정 목록을 확인하는 중... 잠시 후 화면이 새로 고쳐집니다."});
+  else if(overridesCloud) cloudNotice = el("div",{className:"notice good",textContent:"☁️ Supabase 클라우드와 연결됨 · 저장한 뜻은 모든 기기에 자동 반영됩니다."});
+  else cloudNotice = el("div",{className:"notice bad",textContent:"클라우드 뜻 수정 테이블에는 아직 연결하지 못했습니다. 지금은 이 기기에만 저장되며, 관리자 설정(SQL)이 적용되면 클라우드에도 저장됩니다."});
+
+  const list = el("div",{},...shown.map(p=>reviewRow(p.base, p.eff)));
+  if(total > shown.length){
+    list.append(el("div",{className:"row"},
+      btn(`더 보기 (${shown.length}/${total})`, ()=>{ reviewState.limit += 60; render(); })));
+  }
+
+  const panel = el("div",{className:"panel"},
+    el("h2",{textContent:"단어 뜻 검수"}),
+    el("p",{className:"help",textContent:"뜻 검수가 필요하다고 표시된 단어의 뜻을 확인하고 고칩니다. 저장한 뜻은 12레벨 단어장의 학습·시험·프린트에 바로 반영되며, ‘검수 완료’로 표시하면 검수 필요 배지가 사라집니다."}),
+    cloudNotice,
+    online() ? el("div",{className:"row"}, btn("클라우드에서 새로 불러오기", async ()=>{ const ok = await refreshOverrides(true); if(ok){ reviewNotice="클라우드에서 뜻 수정 목록을 새로 불러왔습니다."; render(); } }, "btn-sm")) : null,
+    el("div",{className:"notice info",style:"font-size:.9rem",textContent:`검수 필요 ${nReview}개 · 수정됨 ${nEdited}개 · 검수 완료 ${nReviewed}개`}),
+    el("div",{style:"margin-top:12px"}, filterSeg),
+    searchForm,
+    reviewNotice ? el("div",{className:"notice good",textContent:reviewNotice}) : null,
+    el("p",{className:"help",textContent:`검색 결과 ${total}개${total>shown.length?` · 처음 ${shown.length}개 표시`:""}`}),
+    total ? list : el("div",{className:"notice",textContent:"조건에 맞는 단어가 없습니다."})
+  );
+  main.append(panel);
 }
 
 /* ---------- Teacher Panel ---------- */
@@ -1272,7 +1677,18 @@ function renderStudentDetailModal(st, stLog){
 
 /* ---------- 단어장 ---------- */
 function use(change){
-  Object.assign(opt,change); saveOptions(); deck=activeDeck(); resetStudy(); message=null; render();
+  Object.assign(opt,change); saveOptions(); deck=activeDeck(); resetStudy(); message=null;
+  if(opt.source === "levels" && levelsState === "idle") loadLevels();
+  render();
+}
+function deckTitle(){
+  if(opt.source==="levels"){
+    const fl = opt.lfilter && opt.lfilter!=="all" ? ` · ${LFILTER_LABEL[opt.lfilter]||opt.lfilter}` : "";
+    return `12레벨 L${opt.level}(${LEVEL_META[opt.level]||""}) DAY ${opt.lfrom}${opt.lto>opt.lfrom?"~"+opt.lto:""}${opt.also?" · 경계 포함":""}${fl}`;
+  }
+  if(opt.source==="book") return `워드마스터 DAY ${opt.from}${opt.to>opt.from?"~"+opt.to:""}`;
+  if(opt.source==="notes") return "오답노트";
+  return "직접 입력";
 }
 function renderBook(){
   const daySelect = (id,value,onpick)=>{
@@ -1296,11 +1712,105 @@ function renderBook(){
     el("details",{},el("summary",{textContent:"고른 단어 목록 보기"}),list)));
 }
 function renderDeck(){
-  main.append(el("div",{className:"seg"},...[["book","워드마스터"],["custom","직접 입력"],["notes","오답노트"]].map(([v,t])=>{
+  main.append(el("div",{className:"seg wrap-seg"},...[["levels","12레벨 단어장 (9,617)"],["book","워드마스터 2,000 (기존)"],["custom","직접 입력"],["notes","오답노트"]].map(([v,t])=>{
     const b = btn(t,()=>use({source:v})); b.setAttribute("aria-pressed",String(opt.source===v)); return b;
   })));
   if(!storageOK) main.append(el("div",{className:"notice bad",textContent:"이 브라우저에서는 저장할 수 없습니다. 새로고침하면 처음 상태로 돌아갑니다."}));
-  if(opt.source==="book") renderBook(); else if(opt.source==="notes") renderNotes(); else renderCustom();
+  if(opt.source==="levels") renderLevelsPanel(); else if(opt.source==="book") renderBook(); else if(opt.source==="notes") renderNotes(); else renderCustom();
+}
+function badgeEls(c, level){
+  const out = [];
+  if(c.core) out.push(el("span",{className:"badge core",textContent:"기출"}));
+  if(c.phrase) out.push(el("span",{className:"badge phrase",textContent:"숙어"}));
+  if(c.review) out.push(el("span",{className:"badge review",textContent:"검수 필요"}));
+  if(c.reviewed) out.push(el("span",{className:"badge ok",textContent:"검수 완료"}));
+  const lv = level || opt.level;
+  if(c.level !== undefined && c.level !== lv && Array.isArray(c.also_levels) && c.also_levels.indexOf(lv) !== -1)
+    out.push(el("span",{className:"badge boundary",textContent:`L${c.level} 경계`}));
+  return out;
+}
+function wordListItems(list, start){
+  return list.map((c,k)=>el("li",{className:"wli"},
+    el("div",{className:"wli-head"},
+      el("span",{className:"wli-word",textContent:`${(start||1)+k}. ${withUk(c.word)}`}),
+      badgeEls(c).length ? el("span",{className:"badges"},...badgeEls(c)) : null),
+    el("div",{className:"wli-meaning",textContent:c.meaning}),
+    c.alt && c.alt.length ? el("div",{className:"wli-alt",textContent:"다른 뜻: " + c.alt.join(" / ")}) : null
+  ));
+}
+function renderLevelsGate(){
+  const panel = el("div",{className:"panel"});
+  if(levelsState === "error"){
+    panel.append(
+      el("h2",{textContent:"12레벨 단어장을 불러오지 못했습니다"}),
+      el("div",{className:"notice bad",textContent:"9,617개 단어 파일을 내려받지 못했습니다." + (levelsError ? ` (${levelsError})` : "")}),
+      el("p",{className:"help",textContent:"인터넷 연결을 확인한 뒤 다시 시도해 주세요. 워드마스터 2,000 단어장은 그대로 쓸 수 있습니다."}),
+      el("div",{className:"row"},
+        btn("다시 시도", ()=>loadLevels(), "primary"),
+        btn("워드마스터 2,000으로 보기", ()=>use({source:"book"})))
+    );
+  } else {
+    const sp = el("div",{className:"spinner"});
+    sp.setAttribute("aria-hidden","true");
+    panel.append(el("div",{className:"loading-box"},
+      sp,
+      el("h2",{textContent:"12레벨 단어장 불러오는 중…"}),
+      el("p",{className:"help",textContent:"9,617개 단어를 내려받고 있어요. 잠시만 기다려 주세요."})));
+  }
+  main.append(panel);
+}
+function renderLevelsPanel(){
+  if(levelsState !== "ready") return;
+  const st = LEVEL_STATS || {own:{}, boundary:{}};
+  const grid = el("div",{className:"lvl-grid"});
+  grid.setAttribute("role","group");
+  grid.setAttribute("aria-label","레벨 선택");
+  for(let n=1; n<=LEVEL_MAX; n++){
+    const b = el("button",{type:"button",className:"lvl-btn"},
+      el("b",{textContent:`L${n}`}),
+      el("span",{textContent:LEVEL_META[n]}),
+      el("small",{textContent:`${(st.own[n]||0)}개${st.boundary[n] ? ` (+${st.boundary[n]})` : ""}`})
+    );
+    b.setAttribute("aria-pressed", String(opt.level===n));
+    b.setAttribute("aria-label", `레벨 ${n}, ${LEVEL_META[n]}, ${st.own[n]||0}개 단어`);
+    b.onclick = ()=>use({level:n});
+    grid.append(b);
+  }
+  const daySel = (id, value, onpick)=>{
+    const sel = el("select",{id},...Array.from({length:LEVEL_DAY_MAX},(_,k)=>el("option",{value:k+1,textContent:`DAY ${k+1}`})));
+    sel.value = String(value);
+    sel.onchange = ()=>{ onpick(+sel.value); const n = document.getElementById(id); if(n) n.focus(); };
+    return sel;
+  };
+  const allDays = opt.lfrom===1 && opt.lto===LEVEL_DAY_MAX;
+  const alsoBox = el("input",{type:"checkbox",id:"alsoBox",checked:opt.also!==false});
+  alsoBox.onchange = ()=>{ opt.also = alsoBox.checked; saveOptions(); deck=activeDeck(); resetStudy(); message=null; render(); };
+  const cnt = {core:0, phrase:0, review:0};
+  deck.forEach(c=>{ if(c.core) cnt.core++; if(c.phrase) cnt.phrase++; if(c.review) cnt.review++; });
+  const fl = opt.lfilter || "all";
+  const panel = el("div",{className:"panel"},
+    el("label",{textContent:"레벨 선택 · 단어 수 (괄호 안은 경계 단어)"}),
+    grid,
+    el("div",{className:"two",style:"margin-top:12px"},
+      el("div",{},el("label",{htmlFor:"lfrom",textContent:"DAY 시작"}),daySel("lfrom", opt.lfrom, v=>use({lfrom:v, lto:Math.max(v,opt.lto)}))),
+      el("div",{},el("label",{htmlFor:"lto",textContent:"DAY 끝"}),daySel("lto", opt.lto, v=>use({lto:v, lfrom:Math.min(v,opt.lfrom)})))),
+    !allDays ? el("div",{className:"row"}, btn("전체 DAY (1~21)", ()=>use({lfrom:1,lto:LEVEL_DAY_MAX}), "btn-sm")) : null,
+    el("label",{className:"check",style:"justify-content:flex-start;margin-top:10px"}, alsoBox,
+      `경계 단어 포함 (이웃 레벨 경계 단어 ${st.boundary[opt.level]||0}개)`),
+    el("p",{className:"help",textContent:"경계 단어는 레벨을 12단계로 나누며 이웃 레벨에 걸쳐 있는 단어입니다. 체크하면 이 레벨 단어와 함께 나옵니다."}),
+    el("label",{style:"margin-top:10px",textContent:"단어 필터"}),
+    el("div",{className:"seg"},...[["all","전체"],["core","기출만"],["phrase","숙어만"],["review","검수 필요만"]].map(([v,t])=>{
+      const b = btn(t,()=>use({lfilter:v}));
+      b.setAttribute("aria-pressed", String(fl===v));
+      return b;
+    })),
+    el("p",{className:"help",textContent:`L${opt.level} ${LEVEL_META[opt.level]} · DAY ${opt.lfrom}${opt.lto>opt.lfrom?"~"+opt.lto:""} · ${opt.also?"경계 단어 포함":"경계 단어 제외"} · ${LFILTER_LABEL[fl]}`}),
+    el("div",{className:"notice",style:"font-size:.92rem",textContent:`${deck.length}개 단어 · 이 중 기출 ${cnt.core}개, 숙어 ${cnt.phrase}개, 검수 필요 ${cnt.review}개`}),
+    studyButtons(),
+    el("p",{className:"help",textContent:"배지: 기출=수능·모평 기출 단어, 숙어=숙어·표현, 검수 필요=뜻을 선생님이 확인하면 좋은 단어"}),
+    el("details",{},el("summary",{textContent:"고른 단어 목록 보기"}), el("ul",{className:"list"}, ...wordListItems(deck, 1)))
+  );
+  main.append(panel);
 }
 function renderCustom(){
   const area = el("textarea",{id:"words",value:draft,spellcheck:false,placeholder:"apple, 사과\nlibrary, 도서관"});
@@ -1468,11 +1978,15 @@ function renderFlash(){
   const c = flash.queue[flash.p];
   const fill = el("i");
   fill.style.width = `${flash.total ? Math.round(flash.done/flash.total*100) : 0}%`;
+  const fBadges = badgeEls(c);
   const card = el("button",{type:"button",id:"card",className:"card recall"},
     el("span",{className:"side",textContent:flash.revealed?(canSpeak?"뜻 · 누르면 발음":"뜻"):"단어"}),
-    el("span",{className:"face"},c.word,uk(c.word)?el("small",{className:"uk",textContent:`영국식: ${uk(c.word)}`}):null),
+    el("span",{className:"face"},c.word,uk(c.word)?el("small",{className:"uk",textContent:`영국식: ${uk(c.word)}`}):null,
+      fBadges.length?el("span",{className:"badges"},...fBadges):null),
     flash.revealed
-      ? el("div",{className:"meaning",id:"cover",textContent:c.meaning})
+      ? el("div",{className:"meaning",id:"cover"},
+          el("span",{className:"meaning-main",textContent:c.meaning}),
+          c.alt && c.alt.length ? el("span",{className:"alt-line"},...c.alt.map(a=>el("span",{textContent:a}))) : null)
       : el("div",{className:"cover",id:"cover"},
           el("span",{textContent:"커버를 클릭하거나 Space를 눌러 의미를 확인하세요"}),
           el("small",{textContent:"뜻이 떠오르면 먼저 소리 내어 말해 보세요"})));
@@ -1519,7 +2033,7 @@ function grade(type, given){
   const c = q.items[q.i];
   let ok;
   if(type==="mc") ok = given===c.meaning;
-  else ok = deck.some(d=>d.meaning===c.meaning && (nspell(d.word)===nspell(given) || (ukForm(d.word) && nspell(ukForm(d.word))===nspell(given))));
+  else ok = (!!nspell(given) && nspell(given)===nspell(c.word)) || !!(ukForm(c.word) && nspell(given)===nspell(ukForm(c.word)));
   q.answered = {card:c, given, ok, at:Date.now()};
   const rec = noteAnswer(c,ok); saveLog(); pushWord(rec);
   q.results.push(q.answered);
@@ -1572,12 +2086,19 @@ function renderQuiz(type){
 
   const c = q.items[q.i], a = q.answered, total = q.items.length;
   const fill = el("i"); fill.style.width = `${q.results.length/total*100}%`;
+  const qBadges = badgeEls(c);
   main.append(
     el("div",{className:"count"},el("span",{textContent:`${q.i+1} / ${total} 문제`}),el("span",{textContent:`맞힌 문제 ${q.results.filter(r=>r.ok).length}개`})),
     el("div",{className:"bar"},fill),
-    el("div",{className:"prompt"},el("small",{textContent:type==="mc"?"이 단어의 뜻은?":"이 뜻의 영어 단어는?"}),type==="mc"?c.word:c.meaning,type==="mc"&&uk(c.word)?el("small",{className:"uk",textContent:`영국식: ${uk(c.word)}`}):null)
+    el("div",{className:"prompt"},
+      el("small",{textContent:type==="mc"?"이 단어의 뜻은?":"이 뜻의 영어 단어는?"}),
+      type==="mc"?c.word:c.meaning,
+      type==="mc"&&uk(c.word)?el("small",{className:"uk",textContent:`영국식: ${uk(c.word)}`}):null,
+      type==="mc"
+        ? (qBadges.length ? el("span",{className:"badges"},...qBadges) : null)
+        : (c.alt && c.alt.length ? el("span",{className:"prompt-alt",textContent:"다른 뜻: " + c.alt.join(" / ")}) : null))
   );
-  if(type==="spell" && opt.hint) main.append(el("p",{className:"help center",id:"tip",textContent:`힌트: ${c.word[0]} 로 시작, ${c.word.length}글자${uk(c.word)?" (미국식 기준)":""}`}));
+  if(type==="spell" && opt.hint) main.append(el("p",{className:"help center",id:"tip",textContent:`힌트: ${c.word[0]} 로 시작, ${c.word.replace(/[^A-Za-z]/g,"").length}글자${c.phrase?" (숙어·표현)":""}${uk(c.word)?" (미국식 기준)":""}`}));
   if(type==="mc"){
     if(canSpeak) main.append(speakRow(c.word));
     main.append(el("div",{className:"choices"},...q.options.map((m,k)=>{
@@ -1655,7 +2176,14 @@ function spellMatches(card, given){
   return !!(u && g === nspell(u));
 }
 function spellMask(word){
-  return word.split("").map((ch,i)=> i===0 ? ch : (/[A-Za-z]/.test(ch) ? "_" : ch)).join(" ");
+  let firstLetter = false;
+  return Array.from(word).map(ch=>{
+    if(/[A-Za-z]/.test(ch)){
+      if(!firstLetter){ firstLetter = true; return ch; }
+      return "_";
+    }
+    return ch === " " ? "␣" : ch;
+  }).join(" ");
 }
 function hintToggle(){
   const box = el("input",{type:"checkbox",id:"hintToggle",checked:opt.hint});
@@ -1731,11 +2259,15 @@ function renderSpellStudy(){
   main.append(
     el("div",{className:"count"},el("span",{textContent:`${sp.i+1} / ${total} 단어`}),el("span",{textContent:`한 번에 맞힌 단어 ${sp.right}개`})),
     el("div",{className:"bar"},fill),
-    el("div",{className:"prompt"},el("small",{textContent:"이 뜻의 영어 철자를 쓰세요"}),c.meaning));
+    el("div",{className:"prompt"},
+      el("small",{textContent:"이 뜻의 영어 철자를 쓰세요"}),
+      c.meaning,
+      c.alt && c.alt.length ? el("span",{className:"prompt-alt",textContent:"다른 뜻: " + c.alt.join(" / ")}) : null,
+      (function(){ const b = badgeEls(c); return b.length ? el("span",{className:"badges"},...b) : null; })()));
   if(canSpeak) main.append(speakRow(c.word));
   if(opt.hint){
     const letters = c.word.replace(/[^A-Za-z]/g,"").length;
-    main.append(el("p",{className:"help center",id:"tip"},"힌트: ",el("span",{className:"spellmask",textContent:spellMask(c.word)}),` · ${letters}글자${uk(c.word)?" (미국식 기준)":""}`));
+    main.append(el("p",{className:"help center",id:"tip"},"힌트: ",el("span",{className:"spellmask",textContent:spellMask(c.word)}),` · ${letters}글자${c.phrase?" (숙어·표현)":""}${uk(c.word)?" (미국식 기준)":""}`));
   }
   main.append(hintToggle());
 
@@ -1776,8 +2308,23 @@ function printItems(){
 }
 function printAskMeaning(i){ return printCfg.examType==="meaning" || (printCfg.examType==="mixed" && i%2===0); }
 function printTitle(){
+  if(opt.source==="levels"){
+    const fl = opt.lfilter && opt.lfilter!=="all" ? ` · ${LFILTER_LABEL[opt.lfilter]}` : "";
+    return `12레벨 L${opt.level}(${LEVEL_META[opt.level]}) · DAY ${opt.lfrom}${opt.lto>opt.lfrom?"~"+opt.lto:""}${opt.also?" (경계 포함)":""}${fl}`;
+  }
   return opt.source==="book" ? `워드마스터 DAY ${opt.from}${opt.to>opt.from?"~"+opt.to:""}` : opt.source==="notes" ? "오답노트" : "직접 입력 단어장";
 }
+function printBadgeText(c){
+  const out=[];
+  if(c.core) out.push("기출");
+  if(c.phrase) out.push("숙어");
+  if(c.review) out.push("검수 필요");
+  if(opt.source==="levels" && c.level !== undefined && c.level !== opt.level && Array.isArray(c.also_levels) && c.also_levels.indexOf(opt.level) !== -1)
+    out.push(`L${c.level} 경계`);
+  return out.join(" · ");
+}
+function sheetAlt(c){ return c.alt && c.alt.length ? el("div",{className:"sheet-alt",textContent:c.alt.join(" / ")}) : null; }
+function sheetBadge(c){ const t = printBadgeText(c); return t ? el("div",{className:"pbadges",textContent:t}) : null; }
 function printSheet(){
   const items = printItems(), title = printTitle(), today = new Date().toLocaleDateString("ko-KR");
   const sheet = el("section",{id:"printSheet",className:"sheet"});
@@ -1793,8 +2340,8 @@ function printSheet(){
         el("thead",{},el("tr",{},el("th",{className:"num",textContent:"번호"}),el("th",{textContent:"영단어"}),el("th",{textContent:"뜻"}))),
         el("tbody",{},...items.map((c,i)=>el("tr",{},
           el("td",{className:"num",textContent:String(i+1)}),
-          el("td",{},el("strong",{textContent:c.word}),uk(c.word)?el("div",{className:"ukline",textContent:`영국식 ${uk(c.word)}`}):null),
-          el("td",{textContent:c.meaning}))))));
+          el("td",{},el("strong",{textContent:c.word}),uk(c.word)?el("div",{className:"ukline",textContent:`영국식 ${uk(c.word)}`}):null,sheetBadge(c)),
+          el("td",{},el("div",{textContent:c.meaning}),sheetAlt(c)))))));
   }else if(printCfg.format==="exam"){
     sheet.append(
       el("h2",{textContent:`단어 시험지 · ${title}`}),
@@ -1808,6 +2355,7 @@ function printSheet(){
         return el("li",{className:"sheet-item"},
           el("strong",{textContent:ask?c.word:c.meaning}),
           ask&&uk(c.word)?el("span",{className:"ukline",textContent:` (영국식 ${uk(c.word)})`}):null,
+          !ask&&c.alt&&c.alt.length?el("div",{className:"sheet-alt",textContent:c.alt.join(" / ")}):null,
           el("span",{className:"blank"}));
       })));
     if(printCfg.withKey){
@@ -1815,7 +2363,9 @@ function printSheet(){
         el("h2",{textContent:`정답지 · ${title}`}),
         el("p",{className:"sheet-meta",textContent:`${items.length}문항 · ${today}`}),
         el("ol",{},...items.map((c,i)=>el("li",{className:"sheet-item"},
-          el("span",{textContent:printAskMeaning(i)?c.meaning:withUk(c.word)})))) ));
+          el("span",{textContent:printAskMeaning(i)?c.meaning:withUk(c.word)}),
+          printAskMeaning(i)?sheetAlt(c):null,
+          sheetBadge(c)))) ));
     }
   }else{
     sheet.append(
@@ -1825,16 +2375,27 @@ function printSheet(){
         el("thead",{},el("tr",{},el("th",{className:"num",textContent:"번호"}),el("th",{textContent:"영단어"}),el("th",{textContent:"뜻"}),el("th",{textContent:"따라 쓰기"}))),
         el("tbody",{},...items.map((c,i)=>el("tr",{},
           el("td",{className:"num",textContent:String(i+1)}),
-          el("td",{},el("strong",{textContent:c.word}),uk(c.word)?el("div",{className:"ukline",textContent:`영국식 ${uk(c.word)}`}):null),
-          el("td",{textContent:c.meaning}),
+          el("td",{},el("strong",{textContent:c.word}),uk(c.word)?el("div",{className:"ukline",textContent:`영국식 ${uk(c.word)}`}):null,sheetBadge(c)),
+          el("td",{},el("div",{textContent:c.meaning}),sheetAlt(c)),
           el("td",{},el("span",{className:"write-lines"},el("i"),el("i"),el("i"))))))));
   }
   return sheet;
 }
-function printDaySelect(id, value, onpick){
-  const sel = el("select",{id},...Array.from({length:DAYS},(_,k)=>el("option",{value:k+1,textContent:`DAY ${k+1}`})));
+function printDaySelect(id, value, onpick, maxDays){
+  const max = maxDays || DAYS;
+  const sel = el("select",{id},...Array.from({length:max},(_,k)=>el("option",{value:k+1,textContent:`DAY ${k+1}`})));
   sel.value = value;
   sel.onchange = ()=>{ onpick(+sel.value); render(); };
+  return sel;
+}
+function printLevelSelect(){
+  const st = LEVEL_STATS || {own:{}};
+  const sel = el("select",{id:"plevel"},...Array.from({length:LEVEL_MAX},(_,k)=>{
+    const n = k+1;
+    return el("option",{value:n,textContent:`L${n} · ${LEVEL_META[n]} (${st.own[n]||0}개)`});
+  }));
+  sel.value = String(opt.level);
+  sel.onchange = ()=>{ use({level:+sel.value}); };
   return sel;
 }
 function renderPrint(){
@@ -1854,12 +2415,27 @@ function renderPrint(){
   shuffleBox.onchange = ()=>{ printCfg.shuffled = shuffleBox.checked; render(); };
   const keyBox = el("input",{type:"checkbox",id:"printKey",checked:printCfg.withKey});
   keyBox.onchange = ()=>{ printCfg.withKey = keyBox.checked; render(); };
+  const alsoBox = el("input",{type:"checkbox",id:"printAlso",checked:opt.also!==false});
+  alsoBox.onchange = ()=>{ use({also:alsoBox.checked}); };
 
   const panel = el("div",{className:"panel no-print"},
     el("h2",{textContent:"🖨️ 프린트"}),
     el("p",{className:"help",textContent:"지금 범위의 단어로 인쇄용 종이를 만듭니다. 아래 미리보기 그대로 인쇄되고, 인쇄 창에서 ‘PDF로 저장’을 고르면 PDF 파일이 됩니다."}),
     el("label",{textContent:"단어 범위"}),
-    segButtons([["book","워드마스터"],["custom","직접 입력"],["notes","오답노트"]], opt.source, v=>use({source:v})),
+    el("div",{className:"seg wrap-seg"},...[["levels","12레벨 단어장"],["book","워드마스터"],["custom","직접 입력"],["notes","오답노트"]].map(([v,t])=>{
+      const b = btn(t,()=>use({source:v}));
+      b.setAttribute("aria-pressed",String(opt.source===v));
+      return b;
+    })),
+    opt.source==="levels" ? el("div",{},
+      el("div",{style:"margin-top:8px"},el("label",{htmlFor:"plevel",textContent:"레벨"}),printLevelSelect()),
+      el("div",{className:"two",style:"margin-top:8px"},
+        el("div",{},el("label",{htmlFor:"plfrom",textContent:"DAY 시작"}),printDaySelect("plfrom",opt.lfrom,v=>use({lfrom:v,lto:Math.max(v,opt.lto)}),LEVEL_DAY_MAX)),
+        el("div",{},el("label",{htmlFor:"plto",textContent:"DAY 끝"}),printDaySelect("plto",opt.lto,v=>use({lto:v,lfrom:Math.min(v,opt.lfrom)}),LEVEL_DAY_MAX))),
+      el("label",{className:"check",style:"justify-content:flex-start"},alsoBox,"경계 단어 포함"),
+      el("label",{style:"margin-top:10px",textContent:"단어 필터"}),
+      segButtons([["all","전체"],["core","기출만"],["phrase","숙어만"],["review","검수 필요만"]], opt.lfilter||"all", v=>use({lfilter:v}))
+    ) : null,
     opt.source==="book" ? el("div",{className:"two",style:"margin-top:8px"},
       el("div",{},el("label",{htmlFor:"pfrom",textContent:"시작"}),printDaySelect("pfrom",opt.from,v=>use({from:v,to:Math.max(v,opt.to)}))),
       el("div",{},el("label",{htmlFor:"pto",textContent:"끝"}),printDaySelect("pto",opt.to,v=>use({to:v,from:Math.min(v,opt.from)})))) : null,
@@ -1908,6 +2484,8 @@ document.addEventListener("keydown",e=>{
 });
 
 render();
+if(levelsState === "idle") loadLevels();
+if(online()) refreshOverrides();
 if(auth.role === "teacher"){
   startTeacherIdleWatch();
   refreshTeacherData();
@@ -1916,6 +2494,7 @@ if(auth.role === "teacher"){
   if(auth.role === "student") flushPending();
 }
 window.addEventListener("online", ()=>{
+  refreshOverrides();
   if(auth.role === "student"){ refreshStudentLog(); flushPending(); }
   else if(auth.role === "parent") refreshStudentLog();
   else if(auth.role === "teacher" && tab === "teacher") refreshTeacherData();

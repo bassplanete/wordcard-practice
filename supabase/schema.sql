@@ -93,14 +93,28 @@ create table if not exists public.login_attempts (
   updated_at timestamptz not null default now()
 );
 
+-- 12레벨 단어장(9,617단어) 선생님 뜻 검수: 단어 id별 뜻/보조 뜻 override.
+-- 공개 읽기는 RPC(wordcard_get_word_overrides)로만, 쓰기는 선생님 코드 확인 RPC로만 허용한다.
+create table if not exists public.word_overrides (
+  word_id integer primary key,
+  meaning text,
+  alt jsonb,
+  reviewed boolean not null default false,
+  updated_at timestamptz not null default now(),
+  constraint word_overrides_word_id_range check (word_id between 1 and 100000),
+  constraint word_overrides_meaning_len check (meaning is null or char_length(meaning) <= 300),
+  constraint word_overrides_alt_shape check (alt is null or (jsonb_typeof(alt) = 'array' and jsonb_array_length(alt) <= 8))
+);
+
 alter table public.app_settings enable row level security;
 alter table public.students enable row level security;
 alter table public.test_logs enable row level security;
 alter table public.student_words enable row level security;
 alter table public.login_attempts enable row level security;
+alter table public.word_overrides enable row level security;
 
-revoke all on public.app_settings, public.students, public.test_logs, public.student_words, public.login_attempts from anon, authenticated;
-grant all on public.app_settings, public.students, public.test_logs, public.student_words, public.login_attempts to service_role;
+revoke all on public.app_settings, public.students, public.test_logs, public.student_words, public.login_attempts, public.word_overrides from anon, authenticated;
+grant all on public.app_settings, public.students, public.test_logs, public.student_words, public.login_attempts, public.word_overrides to service_role;
 
 create or replace function public._wc_teacher_ok(p_code text)
 returns boolean language sql stable security definer set search_path = public as $$
@@ -425,6 +439,50 @@ begin
   on conflict (key) do update set value = excluded.value;
 end $$;
 
+-- 12레벨 단어장 뜻 검수 override: 공개 읽기(누구나) + 선생님 전용 저장/원복
+drop function if exists public.wordcard_get_word_overrides();
+create function public.wordcard_get_word_overrides()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_object_agg(word_id::text, jsonb_build_object(
+    'id', word_id,
+    'meaning', meaning,
+    'alt', alt,
+    'reviewed', reviewed,
+    'updatedAt', (extract(epoch from updated_at) * 1000)::bigint
+  )), '{}'::jsonb)
+  from public.word_overrides;
+$$;
+
+drop function if exists public.wordcard_save_word_override(text, integer, text, jsonb, boolean, boolean);
+create function public.wordcard_save_word_override(
+  p_teacher_code text, p_word_id integer, p_meaning text default null, p_alt jsonb default null,
+  p_reviewed boolean default false, p_delete boolean default false
+) returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_m text := nullif(trim(coalesce(p_meaning, '')), '');
+  v_alt jsonb := p_alt;
+begin
+  if not public._wc_teacher_ok(p_teacher_code) then raise exception 'INVALID_TEACHER_CODE'; end if;
+  if p_word_id is null or p_word_id < 1 or p_word_id > 100000 then raise exception 'INVALID_WORD_ID'; end if;
+  if coalesce(p_delete, false) then
+    delete from public.word_overrides where word_id = p_word_id;
+    return;
+  end if;
+  if v_m is not null and char_length(v_m) > 300 then raise exception 'MEANING_TOO_LONG'; end if;
+  if v_alt is not null then
+    if jsonb_typeof(v_alt) <> 'array' or jsonb_array_length(v_alt) > 8 then raise exception 'INVALID_ALT'; end if;
+    if exists(
+      select 1 from jsonb_array_elements(v_alt) e
+       where jsonb_typeof(e) <> 'string' or length(e #>> '{}') > 200
+    ) then raise exception 'INVALID_ALT'; end if;
+    if jsonb_array_length(v_alt) = 0 then v_alt := null; end if;
+  end if;
+  insert into public.word_overrides(word_id, meaning, alt, reviewed, updated_at)
+  values (p_word_id, v_m, v_alt, coalesce(p_reviewed, false), now())
+  on conflict (word_id) do update
+    set meaning = excluded.meaning, alt = excluded.alt, reviewed = excluded.reviewed, updated_at = now();
+end $$;
+
 -- Function grants: only the wordcard_* API functions are callable by the browser role (anon).
 revoke all on function public._wc_teacher_ok(text) from public, anon, authenticated;
 revoke all on function public._wc_students_code_guard() from public, anon, authenticated;
@@ -441,6 +499,8 @@ revoke all on function public.wordcard_teacher_set_active(text, uuid, boolean) f
 revoke all on function public.wordcard_teacher_reissue(text, uuid, text, text) from public;
 revoke all on function public.wordcard_teacher_delete(text, uuid) from public;
 revoke all on function public.wordcard_set_teacher_code(text, text) from public;
+revoke all on function public.wordcard_get_word_overrides() from public;
+revoke all on function public.wordcard_save_word_override(text, integer, text, jsonb, boolean, boolean) from public;
 
 grant execute on function public.wordcard_login(text) to anon, authenticated;
 grant execute on function public.wordcard_get_log(text) to anon, authenticated;
@@ -455,5 +515,7 @@ grant execute on function public.wordcard_teacher_set_active(text, uuid, boolean
 grant execute on function public.wordcard_teacher_reissue(text, uuid, text, text) to anon, authenticated;
 grant execute on function public.wordcard_teacher_delete(text, uuid) to anon, authenticated;
 grant execute on function public.wordcard_set_teacher_code(text, text) to anon, authenticated;
+grant execute on function public.wordcard_get_word_overrides() to anon, authenticated;
+grant execute on function public.wordcard_save_word_override(text, integer, text, jsonb, boolean, boolean) to anon, authenticated;
 
 notify pgrst, 'reload schema';
